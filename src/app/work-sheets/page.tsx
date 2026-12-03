@@ -126,7 +126,7 @@ export default function WorkSheetsPage() {
     setLoading(true);
     setError(null);
     try {
-      const sp = new URLSearchParams();
+      const sp = new URLSearchParams({ all: "1" });
       const qParam = searchParams.get("q") ?? "";
       const statusParam = searchParams.get("status") ?? "ALL";
 
