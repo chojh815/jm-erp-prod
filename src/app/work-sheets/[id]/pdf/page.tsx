@@ -667,7 +667,7 @@ function t(lang: Lang, mode: Mode) {
       PRODUCT: "Product",
       JM: "JM:",
       STYLE: "Style:",
-      DESC: "Desc:",
+      DESC: "Product Description",
       PLATING: "Plating:",
       SCHEDULE: "Schedule",
       APPR: "Appr:",
@@ -702,7 +702,7 @@ function t(lang: Lang, mode: Mode) {
       PRODUCT: "产品",
       JM: "JM:",
       STYLE: "款号:",
-      DESC: "描述:",
+      DESC: "产品描述",
       PLATING: "电镀:",
       SCHEDULE: "进度",
       APPR: "批准:",
@@ -735,7 +735,7 @@ function t(lang: Lang, mode: Mode) {
       PRODUCT: "Sản phẩm",
       JM: "JM:",
       STYLE: "Style:",
-      DESC: "Mô tả:",
+      DESC: "Mô tả sản phẩm",
       PLATING: "Màu mạ:",
       SCHEDULE: "Lịch",
       APPR: "Duyệt:",
@@ -848,7 +848,6 @@ async function buildPdf(d: PdfData, lang: Lang, mode: Mode) {
   drawMiniCard(doc, x2, cardY, cardW, cardH, L.PRODUCT, [
     [L.JM, safe(d.jmNo)],
     [L.STYLE, safe(d.buyerStyle)],
-    [L.DESC, safe(d.desc)],
     [L.PLATING, safe(d.plating)],
   ]);
 
@@ -861,6 +860,39 @@ async function buildPdf(d: PdfData, lang: Lang, mode: Mode) {
 
   y += outerH + 8;
 
+
+  /* ===== Product Description ===== */
+  const descText = normalizeMultiline(d.desc);
+  if (descText) {
+    const descPad = 5;
+    const descHeaderH = 8.2;
+    const descLineH = 4.6;
+    const descPaddingH = 15;
+    doc.setFontSize(9.6);
+    const descLines: string[] = doc.splitTextToSize(descText, contentW - descPad * 2);
+
+    for (let start = 0; start < descLines.length;) {
+      y = ensure(y, descPaddingH + descLineH);
+      const pageLines = Math.floor((pageH - margin - y - descPaddingH) / descLineH);
+      const lines = descLines.slice(start, start + pageLines);
+      const height = descPaddingH + lines.length * descLineH;
+
+      doc.setLineWidth(0.25);
+      doc.setDrawColor(...COLORS.lineSoft);
+      doc.setFillColor(...COLORS.grayFill);
+      doc.rect(margin, y, contentW, descHeaderH, "F");
+      rrect(doc, margin, y, contentW, height, 3.0, "S");
+
+      doc.setTextColor(0);
+      doc.setFontSize(10.6);
+      doc.text(L.DESC, margin + descPad, y + 6);
+      doc.setFontSize(9.6);
+      lines.forEach((line, index) => textSafe(doc, line, margin + descPad, y + 13.6 + index * descLineH));
+
+      start += lines.length;
+      y += height + 8;
+    }
+  }
 
   /* ===== Special Instructions ===== */
   const instrText = safe(d.instructions, "-");
