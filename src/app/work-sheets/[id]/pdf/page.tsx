@@ -1164,6 +1164,16 @@ async function buildPdf(d: PdfData, lang: Lang, mode: Mode) {
     y += boxHeight + bottomGap;
   }
 
+  const totalPages = doc.getNumberOfPages();
+  if (totalPages > 1) {
+    doc.setFontSize(9);
+    doc.setTextColor(...COLORS.label);
+    for (let page = 1; page <= totalPages; page++) {
+      doc.setPage(page);
+      doc.text(`${page} / ${totalPages}`, pageW / 2, pageH - margin / 2, { align: "center" });
+    }
+  }
+
   return doc;
 }
 
