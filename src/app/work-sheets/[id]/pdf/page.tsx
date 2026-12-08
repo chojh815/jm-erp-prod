@@ -919,11 +919,35 @@ async function buildPdf(d: PdfData, lang: Lang, mode: Mode) {
 
   y += instrH + 10;
 
+  /* ===== Work / QC / Packing measurements ===== */
+  const bGap = 8;
+  const bW = (contentW - bGap * 2) / 3;
+  const titles = L.BOTTOM_TITLES;
+  const bottomPadX = 5;
+  const bottomTextStartY = 15.8;
+  const bottomLineH = 3.6;
+  const bottomHeaderH = 10;
+  const bottomPaddingH = bottomTextStartY + 4;
+  const bottomGap = 4;
+
+  doc.setFontSize(8.6);
+  const bottomLinesByBox: string[][] = [d.workNotes, d.qcPoints, d.packingNotes].map((value) =>
+    (normalizeMultiline(value) || "-").split("\n").flatMap((part) =>
+      part ? doc.splitTextToSize(part, bW - bottomPadX * 2) as string[] : [""]
+    )
+  );
+  const maxBottomLines = Math.max(...bottomLinesByBox.map((lines) => lines.length));
+  const bottomH = bottomPaddingH + maxBottomLines * bottomLineH;
+
   /* ===== Body: Image + Materials Table ===== */
   const imgW = 72;
-  const imgH = 82;
+  const preferredImageH = 82;
+  const minImageH = 56;
+  const imageRoom = Math.floor(pageH - margin - y - bottomGap - bottomH);
+  const imgH = imageRoom >= minImageH ? Math.min(preferredImageH, imageRoom) : preferredImageH;
 
-  y = ensure(y, Math.max(imgH, 60));
+  y = ensure(y, imgH);
+  const imagePage = doc.getNumberOfPages();
 
   // Image box
   doc.setLineWidth(0.25);
@@ -950,7 +974,11 @@ async function buildPdf(d: PdfData, lang: Lang, mode: Mode) {
 
       const maxW = boxW - pad * 2;
       const maxH = boxH - pad * 2;
-      doc.addImage(dataUrl, fmt as any, boxX + pad, boxY + pad, maxW, maxH);
+      const image = doc.getImageProperties(dataUrl);
+      const scale = Math.min(maxW / image.width, maxH / image.height);
+      const imageW = image.width * scale;
+      const imageH = image.height * scale;
+      doc.addImage(dataUrl, fmt as any, boxX + (boxW - imageW) / 2, boxY + (boxH - imageH) / 2, imageW, imageH);
       imgDrawn = true;
     } catch {}
   }
@@ -1097,69 +1125,43 @@ async function buildPdf(d: PdfData, lang: Lang, mode: Mode) {
   // 이후 섹션(노트/라벨)은 한글 폰트로 복귀
   doc.setFont(lang === "cn" ? "NotoSansSC" : "NotoSansKR", "normal");
 
-  const tableEndY = (doc as any).lastAutoTable?.finalY ?? y;
-  // ✅ pack bottom boxes closer to table (reduce page break risk)
-  y = Math.max(y + imgH, tableEndY) + 4;
-
   /* ===== Bottom 3 boxes ===== */
-  const bGap = 8;
-  const bW = (contentW - bGap * 2) / 3;
-  const titles = L.BOTTOM_TITLES;
-  const bottomValues = [
-    normalizeMultiline(d.workNotes),
-    normalizeMultiline(d.qcPoints),
-    normalizeMultiline(d.packingNotes),
-  ];
-  const bottomPadX = 5;
-  const bottomTextStartY = 15.8;
-  const bottomLineH = 4.3;
-  const bottomHeaderH = 10;
-  const bottomMinH = 44;
+  const tableEndY = (doc as any).lastAutoTable?.finalY ?? y;
+  const imageEndY = doc.getNumberOfPages() === imagePage ? y + imgH : margin;
+  y = Math.max(imageEndY, tableEndY) + bottomGap;
 
-  const bottomLinesByBox = bottomValues.map((value) => {
-    const textToPrint = String(value ?? "").trim() || "-";
-    const parts = textToPrint.split("\n");
-    let lines: string[] = [];
-    for (const part of parts) {
-      const chunk = doc.splitTextToSize(part, bW - bottomPadX * 2) as string[];
-      lines = lines.concat(chunk.length ? chunk : [""]);
+  const pageBottomCapacity = Math.floor((pageH - 2 * margin - bottomPaddingH) / bottomLineH);
+  // Keep the three boxes together when their full text fits on one page.
+  if (maxBottomLines <= pageBottomCapacity) y = ensure(y, bottomH);
+
+  for (let start = 0; start < maxBottomLines;) {
+    y = ensure(y, bottomPaddingH + bottomLineH);
+    const capacity = Math.floor((pageH - margin - y - bottomPaddingH) / bottomLineH);
+    const lineCount = Math.min(capacity, maxBottomLines - start);
+    const boxHeight = bottomPaddingH + lineCount * bottomLineH;
+
+    for (let i = 0; i < titles.length; i++) {
+      const bx = margin + i * (bW + bGap);
+      const lines = bottomLinesByBox[i].slice(start, start + lineCount);
+
+      doc.setLineWidth(0.25);
+      doc.setDrawColor(...COLORS.lineSoft);
+      doc.setFillColor(...COLORS.grayFill);
+      doc.rect(bx, y, bW, bottomHeaderH, "F");
+      rrect(doc, bx, y, bW, boxHeight, 3.0, "S");
+
+      doc.setFontSize(11.2);
+      doc.setTextColor(0);
+      doc.text(titles[i], bx + 4, y + 7.1);
+
+      doc.setFontSize(8.6);
+      doc.setTextColor(60);
+      lines.forEach((line, index) => textSafe(doc, line, bx + bottomPadX, y + bottomTextStartY + index * bottomLineH));
+      doc.setTextColor(0);
     }
-    return lines.length ? lines : ["-"];
-  });
 
-  const maxBottomLines = Math.max(...bottomLinesByBox.map((lines) => lines.length), 1);
-  const bottomH = Math.max(
-    bottomMinH,
-    bottomHeaderH + 6 + maxBottomLines * bottomLineH + 5
-  );
-
-  const minY = Math.max(
-    y,
-    (doc as any).lastAutoTable?.finalY ? (doc as any).lastAutoTable.finalY + 2 : y
-  );
-  y = minY;
-  if (y + bottomH > pageH - margin) {
-    y = ensure(y, bottomH);
-  }
-
-  for (let i = 0; i < 3; i++) {
-    const bx = margin + i * (bW + bGap);
-
-    doc.setLineWidth(0.25);
-    doc.setDrawColor(...COLORS.lineSoft);
-    rrect(doc, bx, y, bW, bottomH, 3.0, "S");
-
-    doc.setFillColor(...COLORS.grayFill);
-    doc.rect(bx, y, bW, bottomHeaderH, "F");
-
-    doc.setFontSize(11.2);
-    doc.setTextColor(0);
-    doc.text(titles[i], bx + 4, y + 7.1);
-
-    doc.setFontSize(8.6);
-    doc.setTextColor(60);
-    textSafe(doc, bottomLinesByBox[i], bx + bottomPadX, y + bottomTextStartY);
-    doc.setTextColor(0);
+    start += lineCount;
+    y += boxHeight + bottomGap;
   }
 
   return doc;
