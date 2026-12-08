@@ -1190,13 +1190,25 @@ function btnStyle(active: boolean): React.CSSProperties {
   };
 }
 
+function workSheetPdfName(data: PdfData, id: string, mode: Mode): string {
+  const filePart = (value: string | null | undefined) =>
+    (value ?? "").replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "-").trim()
+      .slice(0, 70).replace(/^[.-]+|[. -]+$/g, "");
+
+  const style = filePart(data.buyerStyle) || filePart(data.jmNo);
+  const po = filePart(data.poNo);
+  const poPart = po && (/^PO(?=[ -]|\d)/i.test(po) ? po : `PO${po}`);
+  const ws = filePart(data.wsNo) || `WS-${filePart(id)}`;
+  return `${[style, poPart, ws, mode === "internal" ? "Internal" : ""].filter(Boolean).join("_")}.pdf`;
+}
+
 export default function WorkSheetPdfPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const id = params?.id;
 
   const [{ lang, mode }, setState] = React.useState<{ lang: Lang; mode: Mode }>({ lang: "en", mode: "vendor" });
-  const [msg, setMsg] = React.useState("Select language and generate PDF.");
+  const [msg, setMsg] = React.useState("Select the language and PDF type.");
   const [isWorking, setIsWorking] = React.useState(false);
 
   React.useEffect(() => {
@@ -1211,8 +1223,12 @@ export default function WorkSheetPdfPage() {
     router.replace(`${base}?lang=${nextLang}&mode=${nextMode}`);
   }
 
-  async function generate() {
-    if (!id) return;
+  async function generate(action: "preview" | "download") {
+    if (!id || isWorking) return;
+
+    // Reserve the preview tab while the click can still open one.
+    const preview = action === "preview" ? window.open("about:blank", "_blank") : null;
+    if (preview) preview.opener = null;
 
     try {
       setIsWorking(true);
@@ -1221,26 +1237,25 @@ export default function WorkSheetPdfPage() {
 
       setMsg("Building PDF...");
       const doc = await buildPdf(data, lang, mode);
+      const fileName = workSheetPdfName(data, id, mode);
+      doc.setProperties({ title: fileName.slice(0, -4) });
+      const url = URL.createObjectURL(doc.output("blob"));
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
-      const blob = doc.output("blob");
-      const url = URL.createObjectURL(blob);
-      // IMPORTANT: do NOT navigate the current tab to the blob URL.
-// If we unload this document, the blob URL can be revoked automatically by the browser,
-// and Chrome PDF viewer download may show "Failed - 0B".
-const w = window.open(url, "_blank", "noopener,noreferrer");
-if (!w) {
-  // Popup blocked: fall back to an <a download> click
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `work-sheet-${id}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-// Revoke later (keep it alive long enough for viewer download/print)
-window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-
+      if (preview && !preview.closed) {
+        preview.location.replace(url);
+        setMsg("PDF preview opened.");
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setMsg(`Download started: ${fileName}`);
+      }
     } catch (e: any) {
+      preview?.close();
       console.error(e);
       setMsg(`PDF ERROR: ${e?.message ?? String(e)}`);
     } finally {
@@ -1274,6 +1289,10 @@ window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
         <div style={{ flex: 1 }} />
 
+        <button style={btnStyle(false)} onClick={() => generate("preview")} disabled={isWorking}>
+          Preview PDF
+        </button>
+
         <button
           style={{
             padding: "9px 14px",
@@ -1285,10 +1304,10 @@ window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
             fontSize: 13,
             cursor: isWorking ? "default" : "pointer",
           }}
-          onClick={generate}
+          onClick={() => generate("download")}
           disabled={isWorking}
         >
-          {isWorking ? "Generating..." : "Generate PDF"}
+          {isWorking ? "Generating..." : "Download PDF"}
         </button>
       </div>
 
