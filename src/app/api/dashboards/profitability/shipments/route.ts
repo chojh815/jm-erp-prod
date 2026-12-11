@@ -1,3 +1,4 @@
+import { costForQuantity, storedWorkSheetCosts } from "@/lib/workSheetCosts";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import {
@@ -398,7 +399,7 @@ export async function GET(req: NextRequest) {
       ? await supabaseAdmin
           .from("work_sheet_lines")
           .select(
-            "po_line_id, jm_style_no, buyer_style, vendor_id, vendor_unit_cost_usd, actual_unit, actual_amt, actual_vendor_unit_cost_usd, internal_material_cost, vendor_currency, fx_rate, actual_fx_rate, outsourcing_type, production_mode"
+            "po_line_id, jm_style_no, buyer_style, vendor_id, production_mode, outsourcing_type, vendor_currency, vendor_unit_cost_local, vendor_unit_cost_usd, actual_vendor_unit_cost_local, actual_vendor_unit_cost_usd, actual_unit, actual_amt, actual_qty, fx_rate, actual_fx_rate, planned_unit_cost_usd, actual_unit_cost_usd, cost_basis_version"
           )
           .in("po_line_id", poLineIds)
           .eq("is_deleted", false)
@@ -752,43 +753,21 @@ export async function GET(req: NextRequest) {
 
         const shippedQty = num((line as any).shipped_qty ?? (line as any).qty);
         const orderQty = num((poLine as any)?.qty);
-        const ratio = orderQty > 0 ? Math.min(1, Math.max(0, shippedQty / orderQty)) : 1;
         const revenueUsd =
           num((line as any).amount) ||
           shippedQty * num((line as any).unit_price ?? (poLine as any)?.unit_price);
 
         const productionMode = s(ws?.production_mode || (ws?.vendor_id ? "OUTSOURCED" : "IN_HOUSE")).toUpperCase();
-        const plannedUnitUsd =
-          num(expectedSnapshot?.total_unit_cost_usd) ||
-          num(ws?.vendor_unit_cost_usd) ||
-          devUnitUsd;
-        const actualAmt = num(ws?.actual_amt);
-        const actualFx =
-          num(ws?.actual_fx_rate) ||
-          num(ws?.fx_rate) ||
-          num(expectedSnapshot?.cny_per_usd) ||
-          6.8;
-        const actualUnitLocal = num(ws?.actual_unit);
-        const actualUnitUsd = productionMode === "IN_HOUSE"
-          ? actualAmt > 0 && shippedQty > 0
-            ? actualAmt / actualFx / shippedQty
-            : actualUnitLocal / actualFx
-          : actualAmt > 0 && shippedQty > 0
-          ? actualAmt / shippedQty
-          : num(ws?.actual_vendor_unit_cost_usd) || actualUnitLocal;
-        const plannedCogsUsd = plannedUnitUsd > 0 ? plannedUnitUsd * shippedQty : 0;
-        const actualCogsUsd = actualAmt > 0
-          ? productionMode === "IN_HOUSE"
-            ? actualAmt / actualFx
-            : actualAmt
-          : actualUnitUsd > 0
-          ? actualUnitUsd * shippedQty
-          : 0;
-
-        const hasActual = actualCogsUsd > 0.0001;
-        const useFallback = !hasActual && plannedCogsUsd > 0.0001;
-        const effectiveCogsUsd = hasActual ? actualCogsUsd : useFallback ? plannedCogsUsd : 0;
-        const actualCoverage = hasActual ? 100 : useFallback ? 0 : 0;
+        const costs = storedWorkSheetCosts(ws, orderQty);
+        const fallbackPlan = num(expectedSnapshot?.total_unit_cost_usd) || devUnitUsd || null;
+        const plannedCogs = costForQuantity(costs.plannedUsd ?? fallbackPlan, shippedQty);
+        const actualCogs = costForQuantity(costs.actualUsd, shippedQty);
+        const hasActual = actualCogs !== null;
+        const useFallback = !hasActual && plannedCogs !== null;
+        const plannedCogsUsd = plannedCogs ?? 0;
+        const actualCogsUsd = actualCogs ?? 0;
+        const effectiveCogsUsd = actualCogs ?? plannedCogs ?? 0;
+        const actualCoverage = hasActual ? 100 : 0;
         const marginMode: ShipmentLineRow["margin_mode"] = hasActual
           ? "ACTUAL"
           : useFallback
@@ -998,8 +977,8 @@ export async function GET(req: NextRequest) {
         packingUsd: row.packing_usd,
         otherExpensesUsd: row.other_expenses_usd,
       });
-      row.gross_margin_pct = pct(row.gross_profit_usd, row.revenue_usd);
-      row.net_margin_pct = pct(row.net_profit_usd, row.revenue_usd);
+      row.gross_margin_pct = row.margin_mode === "NO_COST" ? null : pct(row.gross_profit_usd, row.revenue_usd);
+      row.net_margin_pct = row.margin_mode === "NO_COST" ? null : pct(row.net_profit_usd, row.revenue_usd);
     };
 
     lineRows.forEach(finalizeLine);
@@ -1021,8 +1000,8 @@ export async function GET(req: NextRequest) {
         packingUsd: row.packing_usd,
         otherExpensesUsd: row.other_expenses_usd,
       });
-      row.gross_margin_pct = pct(row.gross_profit_usd, row.revenue_usd);
-      row.net_margin_pct = pct(row.net_profit_usd, row.revenue_usd);
+      row.gross_margin_pct = row._costCount < row.line_count ? null : pct(row.gross_profit_usd, row.revenue_usd);
+      row.net_margin_pct = row._costCount < row.line_count ? null : pct(row.net_profit_usd, row.revenue_usd);
       row.actual_coverage_pct = pct(row._actualCount, row.line_count);
       row.margin_mode = computeMarginMode({
         actualCount: row._actualCount,
@@ -1058,8 +1037,8 @@ export async function GET(req: NextRequest) {
           packingUsd: row.packing_usd,
           otherExpensesUsd: row.other_expenses_usd,
         });
-        row.gross_margin_pct = pct(row.gross_profit_usd, row.revenue_usd);
-        row.net_margin_pct = pct(row.net_profit_usd, row.revenue_usd);
+        row.gross_margin_pct = row._costCount < row.line_count ? null : pct(row.gross_profit_usd, row.revenue_usd);
+        row.net_margin_pct = row._costCount < row.line_count ? null : pct(row.net_profit_usd, row.revenue_usd);
         row.actual_coverage_pct = pct(row._actualCount, row.line_count);
         row.margin_mode = computeMarginMode({
           actualCount: row._actualCount,
@@ -1078,7 +1057,7 @@ export async function GET(req: NextRequest) {
       packing_usd: round2(rawKpiPacking) ?? 0,
       other_expenses_usd: round2(rawKpiOther) ?? 0,
       net_profit_usd: round2(rawKpiNet) ?? 0,
-      net_margin_pct: pct(rawKpiNet, rawKpiRevenue),
+      net_margin_pct: rawShipments.some(row => row._costCount < row.line_count) ? null : pct(rawKpiNet, rawKpiRevenue),
     };
 
     return NextResponse.json(

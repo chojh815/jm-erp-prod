@@ -1,3 +1,4 @@
+import { costForQuantity, storedWorkSheetCosts } from "@/lib/workSheetCosts";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
@@ -127,8 +128,8 @@ function withEffectiveCost(row: ProfitRow): ProfitRow {
   const otherExp = num(row.other_expenses_usd);
   const factoryOH = num(row.factory_overhead_usd);
 
-  const hasActual = actual > 0;
-  const usePlanned = !hasActual && planned > 0;
+  const hasActual = row.actual_cogs_usd !== null && (actual > 0 || row.actual_coverage === 1);
+  const usePlanned = !hasActual && row.planned_cogs_usd !== null;
 
   const effectiveCogs = hasActual ? actual : usePlanned ? planned : 0;
   const marginMode: ProfitRow["margin_mode"] = hasActual
@@ -213,7 +214,7 @@ async function loadFallbackRows(args: {
       poLineIds.length
         ? supabaseAdmin
             .from("work_sheet_lines")
-            .select("po_line_id, jm_style_no, buyer_style, vendor_id, vendor_unit_cost_usd, actual_unit, actual_amt, actual_vendor_unit_cost_usd")
+            .select("po_line_id, jm_style_no, buyer_style, vendor_id, production_mode, outsourcing_type, vendor_currency, vendor_unit_cost_local, vendor_unit_cost_usd, actual_vendor_unit_cost_local, actual_vendor_unit_cost_usd, actual_unit, actual_amt, actual_qty, fx_rate, actual_fx_rate, planned_unit_cost_usd, actual_unit_cost_usd, cost_basis_version")
             .in("po_line_id", poLineIds)
             .eq("is_deleted", false)
         : Promise.resolve({ data: [], error: null } as any),
@@ -418,12 +419,12 @@ async function loadFallbackRows(args: {
       .toLowerCase();
     if (query && !hay.includes(query)) continue;
 
-    const qty = num(line.qty) || num(poLine?.qty);
+    const qty = line.qty;
     const wsJmStyleNo = s(ws?.jm_style_no || poLine?.jm_style_no);
     const devUnitUsd = wsJmStyleNo ? devUnitUsdByStyle.get(wsJmStyleNo) || 0 : 0;
-    const plannedUnit = num(ws?.vendor_unit_cost_usd) || devUnitUsd;
-    const actualUnit = num(ws?.actual_vendor_unit_cost_usd) || num(ws?.actual_unit);
-    const actualAmt = num(ws?.actual_amt);
+    const costs = storedWorkSheetCosts(ws, poLine?.qty);
+    const plannedCogs = costForQuantity(costs.plannedUsd ?? (devUnitUsd || null), qty);
+    const actualCogs = costForQuantity(costs.actualUsd, qty);
 
     const revenueUsd = line.amount == null ? num(line.qty) * num(line.unit_price) : num(line.amount);
     const poHeaderFreightUsd = line.po_header_id ? freightByPoHeader.get(line.po_header_id) || 0 : 0;
@@ -463,8 +464,8 @@ async function loadFallbackRows(args: {
       fx_rate_to_usd: null,
       revenue_local: line.amount == null ? null : revenueUsd,
       revenue_usd: line.amount == null ? null : revenueUsd,
-      planned_cogs_usd: plannedUnit > 0 && qty > 0 ? plannedUnit * qty : null,
-      actual_cogs_usd: actualAmt > 0 ? actualAmt : actualUnit > 0 && qty > 0 ? actualUnit * qty : null,
+      planned_cogs_usd: plannedCogs,
+      actual_cogs_usd: actualCogs,
       freight_usd: poHeaderFreightShareUsd,
       other_expenses_usd: poHeaderOtherShareUsd,
       factory_overhead_usd: null,
@@ -472,7 +473,7 @@ async function loadFallbackRows(args: {
       margin_pct: null,
       net_profit_usd: null,
       net_margin_pct: null,
-      actual_coverage: actualAmt > 0 || actualUnit > 0 ? 1 : 0,
+      actual_coverage: actualCogs === null ? 0 : 1,
     });
   }
 

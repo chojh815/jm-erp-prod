@@ -1,3 +1,4 @@
+import { calculateWorkSheetCosts, costNumber, costToUsd, storedWorkSheetCosts } from "@/lib/workSheetCosts";
 /**
  * src/app/api/work-sheets/[id]/route.ts
  *
@@ -696,8 +697,8 @@ async function loadAll(workSheetId: string) {
   for (const line of safeLines) {
     const lineId = safeText((line as any)?.id);
     const extra = inhouseExtraActualMap[lineId] ?? { material: 0, processing: 0 };
-    (line as any).inhouse_extra_material_actual = extra.material || 0;
-    (line as any).inhouse_extra_processing_actual = extra.processing || 0;
+    (line as any).inhouse_extra_material_actual = extra.material || null;
+    (line as any).inhouse_extra_processing_actual = extra.processing || null;
   }
 
   // 2-b) Fallback: if snapshot is empty, read from Product Development
@@ -844,29 +845,33 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
     const body = await req.json().catch(() => null);
 
-    // ✅ Confirm Actual Cost (lock) - margin management
     if (body?.confirm_actual_cost === true) {
-      const { error: lockErr } = await supabaseAdmin
+      const lineId = body?.line_id;
+      if (!isUuid(lineId)) return bad("Work Sheet line is required", 400);
+      const { data: confirmed, error: lockErr } = await supabaseAdmin
         .from("work_sheet_lines")
-        .update({ actual_cost_confirmed: true })
-        .eq("work_sheet_id", id);
+        .update({ actual_cost_confirmed: true, actual_cost_confirmed_at: new Date().toISOString() })
+        .eq("work_sheet_id", id)
+        .eq("id", lineId)
+        .or("is_deleted.is.null,is_deleted.eq.false")
+        .eq("cost_basis_version", 1)
+        .not("actual_unit_cost_usd", "is", null)
+        .select("id")
+        .maybeSingle();
 
-      if (lockErr) {
-        return NextResponse.json(
-          { success: false, error: lockErr.message },
-          { status: 500 }
-        );
-      }
-
-      return NextResponse.json({ success: true });
+      if (lockErr) return bad(lockErr.message, 500);
+      if (!confirmed) return bad("Complete actual costs and exchange rates before confirming.", 409);
+      return ok({});
     }
 
     // ✅ Unlock Actual Cost (reopen actual fields)
     if (body?.unlock_actual_cost === true) {
+      if (!isUuid(body.line_id)) return bad("Work Sheet line is required", 400);
       const { error: unlockErr } = await supabaseAdmin
         .from("work_sheet_lines")
-        .update({ actual_cost_confirmed: false })
-        .eq("work_sheet_id", id);
+        .update({ actual_cost_confirmed: false, actual_cost_confirmed_at: null })
+        .eq("work_sheet_id", id)
+        .eq("id", body.line_id);
 
       if (unlockErr) {
         return NextResponse.json(
@@ -883,6 +888,8 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     const linesPatch = Array.isArray(body?.lines) ? body.lines : [];
 
     const materialsPatch = body?.materialsByLineId && typeof body.materialsByLineId === "object" ? body.materialsByLineId : null;
+
+    const recalculateLineIds = new Set<string>();
 
     // 1) header update
     if (headerPatch && typeof headerPatch === "object") {
@@ -1056,6 +1063,11 @@ const allowed = [
           // ✅ outsourcing split fields
           "outsourcing_type",
           "internal_material_cost",
+          "material_currency",
+          "planned_material_fx_rate",
+          "actual_material_fx_rate",
+          "sales_fx_rate",
+          "fx_mode",
 
           // ✅ vendor delivery tracking
           "vendor_ready_date",
@@ -1068,9 +1080,6 @@ const allowed = [
           "actual_fx_rate",
           "actual_fx_as_of",
           "actual_fx_mode",
-          "actual_cost_confirmed",
-          "actual_cost_confirmed_at",
-          "actual_cost_confirmed_by",
           "actual_cost_notes",
           "actual_unit",
           "actual_qty",
@@ -1112,141 +1121,38 @@ const allowed = [
             : safeText(patch.outsourcing_type).toUpperCase();
         }
 
+        if ("material_currency" in patch) {
+          const currency = safeText(patch.material_currency).toUpperCase();
+          patch.material_currency = /^[A-Z]{3}$/.test(currency) ? currency : null;
+        }
         patch.updated_at = new Date().toISOString();
-        if ((patch as any).vendor_currency === "USD") {
-          if ((patch as any).fx_rate == null || (patch as any).fx_rate === "") {
-            (patch as any).fx_rate = 1;
-          }
-          if ((patch as any).vendor_unit_cost_usd == null && (patch as any).vendor_unit_cost_local != null) {
-            (patch as any).vendor_unit_cost_usd = (patch as any).vendor_unit_cost_local;
+        for (const field of ["fx_rate", "actual_fx_rate", "planned_material_fx_rate", "actual_material_fx_rate", "sales_fx_rate"]) {
+          if (field in patch) {
+            const rate = costNumber(patch[field]);
+            patch[field] = rate && rate > 0 ? rate : null;
           }
         }
-
-        if (
-          (patch as any).vendor_unit_cost_usd == null &&
-          (patch as any).vendor_unit_cost_local != null &&
-          (patch as any).fx_rate != null &&
-          Number((patch as any).fx_rate) > 0
-        ) {
-          const cur = String((patch as any).vendor_currency ?? "USD").toUpperCase();
-          const local = Number((patch as any).vendor_unit_cost_local ?? 0);
-          const fx = Number((patch as any).fx_rate ?? 0);
-          (patch as any).vendor_unit_cost_usd =
-            cur === "USD" ? local : Math.round((local / fx) * 1000000) / 1000000;
-        }
-
-        // Planned vendor cost uses the same FX definition: local currency per 1 USD.
-        // So USD = local / fx_rate and local = USD * fx_rate.
-        if ((patch as any).vendor_currency === "USD") {
-          if ((patch as any).fx_rate == null || (patch as any).fx_rate === "") {
-            (patch as any).fx_rate = 1;
+        const recalculate = Array.isArray(materialsPatch?.[lineId]);
+        if (recalculate) {
+          recalculateLineIds.add(lineId);
+          for (const field of ["vendor_unit_cost_usd", "actual_vendor_unit_cost_usd", "actual_unit", "actual_qty", "actual_amt"]) {
+            delete patch[field];
           }
-          if ((patch as any).vendor_unit_cost_usd == null && (patch as any).vendor_unit_cost_local != null) {
-            (patch as any).vendor_unit_cost_usd = (patch as any).vendor_unit_cost_local;
-          }
-          if ((patch as any).vendor_unit_cost_local == null && (patch as any).vendor_unit_cost_usd != null) {
-            (patch as any).vendor_unit_cost_local = (patch as any).vendor_unit_cost_usd;
-          }
-        }
-
-        if (
-          (patch as any).vendor_unit_cost_usd == null &&
-          (patch as any).vendor_unit_cost_local != null &&
-          (patch as any).fx_rate != null &&
-          Number((patch as any).fx_rate) > 0
-        ) {
-          const cur = String((patch as any).vendor_currency ?? "USD").toUpperCase();
-          const local = Number((patch as any).vendor_unit_cost_local ?? 0);
-          const fx = Number((patch as any).fx_rate ?? 0);
-          (patch as any).vendor_unit_cost_usd =
-            cur === "USD" ? local : Math.round((local / fx) * 1000000) / 1000000;
-        }
-
-        if (
-          ((patch as any).vendor_unit_cost_local == null || (patch as any).vendor_unit_cost_local === "") &&
-          (patch as any).vendor_unit_cost_usd != null &&
-          (patch as any).fx_rate != null &&
-          Number((patch as any).fx_rate) > 0
-        ) {
-          const cur = String((patch as any).vendor_currency ?? "USD").toUpperCase();
-          const usd = Number((patch as any).vendor_unit_cost_usd ?? 0);
-          const fx = Number((patch as any).fx_rate ?? 0);
-          (patch as any).vendor_unit_cost_local =
-            cur === "USD" ? usd : Math.round((usd * fx) * 1000000) / 1000000;
-        }
-
-        if (((patch as any).fx_rate == null || (patch as any).fx_rate === "") && (patch as any).vendor_currency === "USD") {
-          (patch as any).fx_rate = 1;
-        }
-        if (((patch as any).fx_rate != null && (patch as any).fx_rate !== "") && ((patch as any).fx_as_of == null || (patch as any).fx_as_of === "")) {
-          (patch as any).fx_as_of = new Date().toISOString();
-        }
-
-        // Actual vendor cost uses the same FX definition: local currency per 1 USD.
-        // So USD = local / fx_rate. If actual_fx_rate is not sent, fall back to planned fx_rate.
-        if ((patch as any).actual_fx_rate == null || (patch as any).actual_fx_rate === "") {
-          if ((patch as any).vendor_currency === "USD") {
-            (patch as any).actual_fx_rate = 1;
-          } else if ((patch as any).fx_rate != null && (patch as any).fx_rate !== "") {
-            (patch as any).actual_fx_rate = (patch as any).fx_rate;
-          }
-        }
-
-        if (
-          (patch as any).actual_vendor_unit_cost_usd == null &&
-          (patch as any).actual_vendor_unit_cost_local != null &&
-          (patch as any).actual_fx_rate != null &&
-          Number((patch as any).actual_fx_rate) > 0
-        ) {
-          const cur = String((patch as any).vendor_currency ?? "USD").toUpperCase();
-          const local = Number((patch as any).actual_vendor_unit_cost_local ?? 0);
-          const fx = Number((patch as any).actual_fx_rate ?? 0);
-          (patch as any).actual_vendor_unit_cost_usd =
-            cur === "USD" ? local : Math.round((local / fx) * 1000000) / 1000000;
-        }
-
-        if (
-          ((patch as any).actual_vendor_unit_cost_local == null || (patch as any).actual_vendor_unit_cost_local === "") &&
-          (patch as any).actual_vendor_unit_cost_usd != null &&
-          (patch as any).actual_fx_rate != null &&
-          Number((patch as any).actual_fx_rate) > 0
-        ) {
-          const cur = String((patch as any).vendor_currency ?? "USD").toUpperCase();
-          const usd = Number((patch as any).actual_vendor_unit_cost_usd ?? 0);
-          const fx = Number((patch as any).actual_fx_rate ?? 0);
-          (patch as any).actual_vendor_unit_cost_local =
-            cur === "USD" ? usd : Math.round((usd * fx) * 1000000) / 1000000;
-        }
-
-        if (
-          ((patch as any).actual_amt == null || (patch as any).actual_amt === "") &&
-          (patch as any).actual_unit != null &&
-          (incoming as any).qty != null
-        ) {
-          const u = Number((patch as any).actual_unit ?? 0);
-          const q = Number((incoming as any).qty ?? 0);
-          (patch as any).actual_amt = Math.round((u * q) * 10000) / 10000;
-        }
-
-        if (((patch as any).actual_vendor_unit_cost_local != null || (patch as any).actual_vendor_unit_cost_usd != null) && ((patch as any).actual_fx_mode == null || (patch as any).actual_fx_mode === "")) {
-          (patch as any).actual_fx_mode = "MANUAL";
-        }
-        if (((patch as any).actual_fx_rate != null && (patch as any).actual_fx_rate !== "") && ((patch as any).actual_fx_as_of == null || (patch as any).actual_fx_as_of === "")) {
-          (patch as any).actual_fx_as_of = new Date().toISOString();
+        } else if ("vendor_unit_cost_local" in patch && "vendor_currency" in patch) {
+          patch.vendor_unit_cost_usd = costToUsd(patch.vendor_unit_cost_local, patch.vendor_currency, patch.fx_rate);
         }
 
         // ✅ Safety: if production_mode is OUTSOURCED, vendor_id must exist (DB constraint may not exist yet)
         // Also: if actual cost is CONFIRMED, lock actual fields (and prevent unconfirm).
         const { data: existingLine, error: exErr } = await supabaseAdmin
           .from("work_sheet_lines")
-          .select(
-            "id, production_mode, vendor_id, vendor_currency, vendor_unit_cost_local, vendor_unit_cost_usd, fx_rate, fx_as_of, fx_mode, actual_cost_confirmed, actual_vendor_unit_cost_local, actual_vendor_unit_cost_usd, actual_fx_rate, actual_fx_as_of, actual_fx_mode, actual_cost_notes"
-          )
+          .select("*")
           .eq("id", lineId)
           .eq("work_sheet_id", id)
           .maybeSingle();
 
         if (exErr) return bad(exErr.message, 500);
+        if (!existingLine) return bad("Work Sheet line not found", 404);
 
         const prevConfirmed = !!(existingLine as any)?.actual_cost_confirmed;
 
@@ -1267,26 +1173,22 @@ const allowed = [
             "actual_vendor_unit_cost_local",
             "actual_vendor_unit_cost_usd",
             "actual_fx_rate",
+            "actual_material_fx_rate",
             "actual_fx_as_of",
             "actual_fx_mode",
             "actual_cost_notes",
             "actual_cost_confirmed_at",
             "actual_cost_confirmed_by",
             "actual_unit",
+            "actual_qty",
             "actual_amt",
           ] as const;
 
           for (const f of lockedActualFields) {
-            if (!(f in patch)) continue;
-            (patch as any)[f] = (existingLine as any)?.[f] ?? (patch as any)[f];
+            delete patch[f];
           }
-        } else {
-          // if confirming now, set confirmed_at if missing
-          if ((patch as any).actual_cost_confirmed === true) {
-            if (!("actual_cost_confirmed_at" in patch) || !(patch as any).actual_cost_confirmed_at) {
-              (patch as any).actual_cost_confirmed_at = new Date().toISOString();
-            }
-          }
+          // Production basis and currency define the meaning of a locked actual cost.
+          for (const field of ["production_mode", "outsourcing_type", "vendor_id", "vendor_currency", "material_currency"]) delete patch[field];
         }
 
 
@@ -1308,6 +1210,9 @@ const allowed = [
           const missingCol = miss.col;
 
           if (miss.ok && missingCol && (missingCol in patch) && tries < 12) {
+            if (["material_currency", "planned_material_fx_rate", "actual_material_fx_rate", "sales_fx_rate"].includes(missingCol)) {
+              return bad("Apply the Work Sheet cost schema migration before saving costs.", 500);
+            }
             delete (patch as any)[missingCol];
             tries++;
             continue;
@@ -1331,7 +1236,7 @@ const allowed = [
         const fallbackLineId = isUuid(lineIdRaw) ? lineIdRaw : null;
 
         for (const s of arr as any[]) {
-          if (!s || typeof s !== "object") continue;
+          if (!s || typeof s !== "object" || s.is_deleted) continue;
           const resolvedLineId = isUuid((s as any).work_sheet_line_id)
             ? (s as any).work_sheet_line_id
             : fallbackLineId;
@@ -1341,7 +1246,7 @@ const allowed = [
             (s as any).actual_qty !== null && (s as any).actual_qty !== undefined ||
             (s as any).actual_unit_cost !== null && (s as any).actual_unit_cost !== undefined ||
             !isBlank((s as any).actual_note);
-          if (!hasActual) continue;
+          if (!hasActual && !isUuid(s.id) && !recalculateLineIds.has(resolvedLineId)) continue;
 
           const base: any = {
             work_sheet_line_id: resolvedLineId,
@@ -1378,9 +1283,11 @@ const allowed = [
         const { data: locked, error: lockErr } = await supabaseAdmin
           .from("work_sheet_lines")
           .select("id, actual_cost_confirmed")
+          .eq("work_sheet_id", id)
           .in("id", allLineIds);
 
         if (lockErr) throw new Error(lockErr.message);
+        if ((locked ?? []).length !== allLineIds.length) return bad("Material line does not belong to this Work Sheet", 400);
 
         const lockedSet = new Set(
           (locked ?? [])
@@ -1388,9 +1295,9 @@ const allowed = [
             .map((r: any) => r.id)
         );
 
-        for (const u of [...updates, ...creates]) {
-          if (lockedSet.has(u.work_sheet_line_id)) {
-            return bad("Actual cost is CONFIRMED. Use revision flow.", 409);
+        for (const list of [updates, creates]) {
+          for (let i = list.length - 1; i >= 0; i--) {
+            if (lockedSet.has(list[i].work_sheet_line_id)) list.splice(i, 1);
           }
         }
       }
@@ -1454,6 +1361,30 @@ const allowed = [
 
     const data = await loadAll(id);
     if (!data.header) return bad("Work sheet not found", 404);
+
+    // Recalculate from the persisted material rows, using the same rules as the preview.
+    for (const line of data.lines) {
+      if (!recalculateLineIds.has(line.id)) continue;
+      const { fields } = calculateWorkSheetCosts(line, data.materialsByLineId[line.id] ?? []);
+      const costPatch = line.actual_cost_confirmed
+        ? {
+            cost_basis_version: 1,
+            vendor_unit_cost_usd: fields.vendor_unit_cost_usd,
+            planned_unit_cost_usd: fields.planned_unit_cost_usd,
+            actual_unit_cost_usd: storedWorkSheetCosts(line, line.qty).actualUsd,
+          }
+        : fields;
+      let update = supabaseAdmin.from("work_sheet_lines").update(costPatch)
+        .eq("id", line.id).eq("work_sheet_id", id);
+      if (line.updated_at) update = update.eq("updated_at", line.updated_at);
+      update = line.actual_cost_confirmed
+        ? update.eq("actual_cost_confirmed", true)
+        : update.or("actual_cost_confirmed.is.null,actual_cost_confirmed.eq.false");
+      const { data: saved, error: costError } = await update.select("id").maybeSingle();
+      if (costError) return bad(costError.message, 500);
+      if (!saved) return bad("Work Sheet changed while saving. Reload and try again.", 409);
+      Object.assign(line, costPatch);
+    }
 
     return ok(withNoteAliases(data));
   } catch (e: any) {

@@ -1,5 +1,7 @@
 "use client";
 
+import { calculateWorkSheetCosts, costNumber, costToUsd, extractQtyFromNote, extractUnitCostFromNote, marginForUnit, storedWorkSheetCosts, type WorkSheetCostLine } from "@/lib/workSheetCosts";
+
 import * as React from "react";
 import { useParams, useRouter } from "next/navigation";
 
@@ -51,7 +53,7 @@ type WorkSheetHeader = {
   updated_at?: string | null;
 };
 
-type WorkSheetLine = {
+type WorkSheetLine = WorkSheetCostLine & {
   id: string;
   work_sheet_id: string;
   po_line_id: string | null;
@@ -305,22 +307,6 @@ function stableStringify(obj: any): string {
   return JSON.stringify(obj, replacer);
 }
 
-function extractQtyFromNote(note?: string | null): number | null {
-  const s = (note ?? "").toString();
-  const m = s.match(/\bQTY\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)\b/i);
-  if (!m?.[1]) return null;
-  const n = Number(m[1]);
-  return Number.isFinite(n) ? n : null;
-}
-
-function extractUnitCostFromNote(note?: string | null): number | null {
-  const s = (note ?? "").toString();
-  const m = s.match(/\bUNIT[_\s-]*COST\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)\b/i);
-  if (!m?.[1]) return null;
-  const n = Number(m[1]);
-  return Number.isFinite(n) ? n : null;
-}
-
 function stripQtyCostTokens(note?: string | null): string {
   let s = (note ?? "").toString();
   s = s.replace(/\bQTY\s*[:=]\s*[0-9]+(?:\.[0-9]+)?\b/gi, "");
@@ -354,173 +340,12 @@ function fmtWsRemarks(
   return parts.join(" / ");
 }
 
-function calcMaterialsPlannedAmt(specs: WorkSheetMaterialSpec[] = []): number {
-  return (specs ?? [])
-    .filter((s) => !s?.is_deleted)
-    .reduce((acc, s) => {
-      const q = extractQtyFromNote(s?.note) ?? 0;
-      const u = extractUnitCostFromNote(s?.note) ?? 0;
-      return acc + Number(q) * Number(u);
-    }, 0);
-}
-
-function calcPlannedUnitUsd(localUnit: any, currency?: string | null, fxRate?: any): number | null {
-  const local = Number(localUnit ?? 0);
-  if (!Number.isFinite(local) || local <= 0) return null;
-  const cur = String(currency ?? "USD").trim().toUpperCase();
-  if (!cur || cur === "USD") return Math.round(local * 1000000) / 1000000;
-  const fx = Number(fxRate ?? 0);
-  if (!Number.isFinite(fx) || fx <= 0) return null;
-  return Math.round((local / fx) * 1000000) / 1000000;
-}
-
-function calcActualVendorUnitUsd(localUnit: any, currency?: string | null, fxRate?: any): number | null {
-  return calcPlannedUnitUsd(localUnit, currency, fxRate);
-}
-
-function fmtFxMeta(currency?: string | null, localUnit?: any, fxRate?: any): string {
-  const cur = String(currency ?? "USD").trim().toUpperCase() || "USD";
-  const local = Number(localUnit ?? 0);
-  if (cur === "USD") return `Local ${fmtMoney(local)} USD`;
-  const fx = Number(fxRate ?? 0);
-  if (!Number.isFinite(fx) || fx <= 0) return `Local ${fmtMoney(local)} ${cur} / FX not set`;
-  return `Local ${fmtMoney(local)} ${cur} / FX ${fmtMoney(fx)} ${cur} per 1 USD`;
-}
-
-function calcMaterialsActualAmt(specs: WorkSheetMaterialSpec[] = []): number {
-  return (specs ?? [])
-    .filter((s) => !s?.is_deleted)
-    .reduce((acc, s) => {
-      const plannedQty = extractQtyFromNote(s?.note);
-      const actualQty = (s as any)?.actual_qty ?? null;
-      const qtyForActual = actualQty ?? plannedQty ?? 1;
-      const actualUnit = (s as any)?.actual_unit_cost ?? null;
-      if (actualUnit === null || actualUnit === undefined) return acc;
-      return acc + Number(qtyForActual) * Number(actualUnit);
-    }, 0);
-}
-
-function calcOutsourcedActualAmt(
-  qty: any,
-  actualVendorUnitCostLocal: any
-): number {
-  const q = Number(qty ?? 0);
-  const u = Number(actualVendorUnitCostLocal ?? 0);
-  if (!Number.isFinite(q) || !Number.isFinite(u)) return 0;
-  return q * u;
-}
+const calcPlannedUnitUsd = costToUsd;
+const calcActualVendorUnitUsd = costToUsd;
+const formatUnitPreview = (value: number | null) => value === null ? "—" : value.toFixed(4);
 
 function resolveOutsourcingType(line: WorkSheetLine | null | undefined): OutsourcingType {
   return (((line as any)?.outsourcing_type ?? "FULL") as OutsourcingType);
-}
-
-function resolveProcessingMaterialLocal(
-  line: WorkSheetLine | null | undefined,
-  specs: WorkSheetMaterialSpec[] = []
-): number {
-  const override = nnumNullable((line as any)?.internal_material_cost);
-  if (override !== null && override !== undefined) return override;
-  return calcMaterialsPlannedAmt(specs);
-}
-
-function calcLineActualSync(
-  line: WorkSheetLine,
-  specs: WorkSheetMaterialSpec[] = [],
-  vendorActualRaw?: string
-) {
-  const mode =
-    (line as any)?.production_mode ?? (line?.vendor_id ? "OUTSOURCED" : "IN_HOUSE");
-
-  const outsourcingType = resolveOutsourcingType(line);
-  const materialLocalPlanned = resolveProcessingMaterialLocal(line, specs);
-  const vendorLocalPlanned = nnumNullable((line as any)?.vendor_unit_cost_local) ?? 0;
-  const plannedCurrency = (line as any)?.vendor_currency ?? "CNY";
-  const plannedFxRate = nnumNullable((line as any)?.fx_rate) ?? null;
-  const actualQty = nnumNullable((line as any)?.qty) ?? 0;
-
-  if (mode === "OUTSOURCED") {
-    const plannedLocalUnit =
-      outsourcingType === "PROCESSING"
-        ? materialLocalPlanned + vendorLocalPlanned
-        : vendorLocalPlanned;
-    const plannedUnitUsd = calcPlannedUnitUsd(
-      plannedLocalUnit,
-      plannedCurrency,
-      plannedFxRate
-    );
-
-    const parsedVendorActual = parseDec2ToNumber(vendorActualRaw ?? "");
-    const vendorActualLocal =
-      parsedVendorActual ?? ((line as any)?.actual_vendor_unit_cost_local ?? null);
-    const actualFxRate =
-      nnumNullable((line as any)?.actual_fx_rate) ?? plannedFxRate ?? null;
-    const actualCurrency = (line as any)?.vendor_currency ?? "USD";
-    const vendorActualUnitUsd = calcActualVendorUnitUsd(
-      vendorActualLocal,
-      actualCurrency,
-      actualFxRate
-    );
-
-    let actualUnitUsd: number | null = null;
-    if (outsourcingType === "PROCESSING") {
-      const actualMaterialLocal = calcMaterialsActualAmt(specs);
-      const actualMaterialUsd = calcPlannedUnitUsd(
-        actualMaterialLocal,
-        plannedCurrency,
-        actualFxRate ?? plannedFxRate
-      );
-      const totalActualUsd = (actualMaterialUsd ?? 0) + (vendorActualUnitUsd ?? 0);
-      actualUnitUsd = totalActualUsd > 0 ? totalActualUsd : null;
-    } else {
-      actualUnitUsd = vendorActualUnitUsd;
-    }
-
-    const actualAmt =
-      actualUnitUsd === null || actualUnitUsd === undefined
-        ? 0
-        : Math.round(Number(actualUnitUsd) * Number(actualQty) * 10000) / 10000;
-    return {
-      plannedUnit: plannedUnitUsd,
-      plannedUnitLocal: plannedLocalUnit,
-      plannedAmt: plannedUnitUsd,
-      materialLocalPlanned,
-      vendorLocalPlanned,
-      outsourcingType,
-      actualUnit: actualUnitUsd,
-      actualUnitLocal: vendorActualLocal,
-      actualFxRate,
-      actualQty,
-      actualAmt,
-      mode,
-    };
-  }
-
-  const plannedLocalUnit = calcMaterialsPlannedAmt(specs);
-  const plannedUnitUsd = calcPlannedUnitUsd(
-    plannedLocalUnit,
-    "CNY",
-    (line as any)?.fx_rate ?? null
-  );
-  const extraMaterialActual = nnumNullable((line as any)?.inhouse_extra_material_actual) ?? 0;
-  const extraProcessingActual = nnumNullable((line as any)?.inhouse_extra_processing_actual) ?? 0;
-  const actualUnit = calcMaterialsActualAmt(specs) + extraMaterialActual + extraProcessingActual;
-  const actualAmt =
-    actualUnit === null || actualUnit === undefined
-      ? 0
-      : Math.round(Number(actualUnit) * Number(actualQty) * 10000) / 10000;
-
-  return {
-    plannedUnit: plannedUnitUsd,
-    plannedUnitLocal: plannedLocalUnit,
-    plannedAmt: plannedUnitUsd,
-    materialLocalPlanned: plannedLocalUnit,
-    vendorLocalPlanned: 0,
-    outsourcingType: "PROCESSING" as OutsourcingType,
-    actualUnit,
-    actualQty,
-    actualAmt,
-    mode,
-  };
 }
 
 export default function WorkSheetDetailPage() {
@@ -945,6 +770,61 @@ export default function WorkSheetDetailPage() {
     );
   }
 
+  function draftMaterials(lineId: string) {
+    return (materialsByLineId[lineId] ?? []).map(material => {
+      const raw = actualUnitInputBySpecId[material.id];
+      if (raw === undefined) return material;
+      const unit = parseDec4ToNumber(raw);
+      return {
+        ...material,
+        actual_unit_cost: unit,
+        actual_qty: material.actual_qty ?? (unit === null ? null : extractQtyFromNote(material.note) ?? 1),
+      };
+    });
+  }
+
+  function renderMarginSummary(line: WorkSheetLine) {
+    const costs = calculateWorkSheetCosts(line, draftMaterials(line.id));
+    const savedCosts = storedWorkSheetCosts(line, line.qty);
+    const showSavedCosts = !isDirty && line.cost_basis_version === 1;
+    const planned = showSavedCosts ? savedCosts.plannedUsd : costs.planned.usd;
+    const actual = line.actual_cost_confirmed || showSavedCosts ? savedCosts.actualUsd : costs.actual.usd;
+    const currency = String(po?.currency ?? header?.currency ?? "").toUpperCase();
+    const sale = costNumber((line as any).unit_price ?? (line as any).po_unit_price);
+    const amount = costNumber((line as any).line_amount ?? (line as any).amount);
+    const salesUsd = costToUsd(sale ?? (amount !== null && line.qty > 0 ? amount / line.qty : null), currency, line.sales_fx_rate);
+    const expected = marginForUnit(salesUsd, planned);
+    const realized = marginForUnit(salesUsd, actual);
+    const variance = planned !== null && actual !== null ? actual - planned : null;
+    const labels = { missing: "Not entered", partial: "Partial cost", fx: "Exchange rate required", ready: "Save to update" };
+    const showUSD = (value: number | null) => value === null ? "—" : new Intl.NumberFormat("en-US", {
+      style: "currency", currency: "USD", minimumFractionDigits: 4, maximumFractionDigits: 4,
+    }).format(value);
+    const marginText = (margin: ReturnType<typeof marginForUnit>) => margin === null
+      ? "—" : margin.pct.toFixed(2) + "%";
+    const cards = [
+      { title: "Planned Unit Cost", value: showUSD(planned), detail: planned === null ? labels[costs.planned.state] : null },
+      { title: "Actual Unit Cost", value: showUSD(actual),
+        detail: actual !== null ? (line.actual_cost_confirmed ? "Confirmed" : "Unconfirmed")
+          : line.actual_cost_confirmed ? "Review legacy cost" : labels[costs.actual.state] },
+      { title: "Unit Cost Variance", value: showUSD(variance),
+        detail: variance !== null && planned !== null && planned > 0 ? (variance / planned * 100).toFixed(2) + "% vs. plan" : null },
+      { title: "Actual Gross Margin", value: marginText(realized),
+        detail: "Planned " + marginText(expected) + " · Selling price " + showUSD(salesUsd) },
+    ];
+    return (
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map(card => (
+          <Card key={card.title}><CardContent className="p-4">
+            <div className="text-xs text-muted-foreground">{card.title}</div>
+            <div className="mt-1 text-xl font-semibold tabular-nums">{card.value}</div>
+            {card.detail && <div className="mt-1 text-xs text-muted-foreground">{card.detail}</div>}
+          </CardContent></Card>
+        ))}
+      </div>
+    );
+  }
+
   async function onSave(showSuccessToast: boolean = true): Promise<boolean> {
     if (!header) return false;
 
@@ -955,7 +835,7 @@ export default function WorkSheetDetailPage() {
         return false;
       }
 
-      const mode = (l as any)?.production_mode ?? "OUTSOURCED";
+      const mode = l.production_mode ?? (l.vendor_id ? "OUTSOURCED" : "IN_HOUSE");
       if (mode === "OUTSOURCED" && !(l as any)?.vendor_id) {
         alert(
           `OUTSOURCED 라인은 Vendor/Subcontractor가 필수입니다.\n(Style: ${(l as any)?.jm_style_no ?? "-"})`
@@ -968,93 +848,7 @@ export default function WorkSheetDetailPage() {
     setError(null);
 
     try {
-      const materialsForSave: Record<string, WorkSheetMaterialSpec[]> = Object.fromEntries(
-        Object.entries(materialsByLineId).map(([lineId, arr]) => [
-          lineId,
-          (arr ?? []).map((s) => {
-            const raw = actualUnitInputBySpecId?.[s.id];
-            if (raw == null || String(raw).trim() === "") return s;
-
-            const normalized = normalizeDec4Input(String(raw));
-            const parsed = DEC4_RE.test(normalized)
-              ? parseDec4ToNumber(normalized)
-              : parseDec4ToNumber(String(raw));
-
-            if (parsed === null || parsed === undefined) return s;
-
-            const seededQty =
-              (s as any)?.actual_qty ?? extractQtyFromNote((s as any)?.note) ?? 1;
-
-            return {
-              ...(s as any),
-              actual_unit_cost: parsed,
-              actual_qty: seededQty,
-            } as WorkSheetMaterialSpec;
-          }),
-        ])
-      );
-
-      const syncedLines = lines.map((l) => {
-        const specs = materialsForSave[l.id] ?? [];
-        const plannedLocalUnit = calcMaterialsPlannedAmt(specs);
-        const fxRate = nnumNullable((l as any)?.fx_rate);
-        const outsourcingType = resolveOutsourcingType(l);
-        const sync = calcLineActualSync(
-          l,
-          specs,
-          vendorActualUnitInputByLineId[l.id]
-        );
-
-        const manualVendorLocal =
-          parseDec2ToNumber(l.id ? (vendorUnitInputByLineId[l.id] ?? "") : "") ??
-          nnumNullable((l as any)?.vendor_unit_cost_local) ??
-          null;
-        const manualVendorUsd = calcPlannedUnitUsd(
-          manualVendorLocal,
-          "CNY",
-          fxRate
-        );
-
-        return {
-          ...l,
-          vendor_unit_cost_local: manualVendorLocal,
-          vendor_unit_cost_usd: manualVendorUsd,
-          outsourcing_type: outsourcingType,
-          internal_material_cost:
-            outsourcingType === "PROCESSING"
-              ? (
-                  parseDec2ToNumber(l.id ? (internalMaterialInputByLineId[l.id] ?? "") : "") ??
-                  nnumNullable((l as any)?.internal_material_cost) ??
-                  plannedLocalUnit
-                )
-              : null,
-          fx_rate: fxRate,
-          fx_as_of: fxRate ? new Date().toISOString().slice(0, 10) : (l as any).fx_as_of ?? null,
-          actual_unit: sync.actualUnit,
-          actual_qty: sync.actualQty,
-          actual_amt: sync.actualAmt,
-          actual_vendor_unit_cost_local:
-            sync.mode === "OUTSOURCED"
-              ? (sync as any).actualUnitLocal ?? (l as any).actual_vendor_unit_cost_local ?? null
-              : (l as any).actual_vendor_unit_cost_local ?? null,
-          actual_vendor_unit_cost_usd:
-            sync.mode === "OUTSOURCED"
-              ? sync.actualUnit ?? null
-              : (l as any).actual_vendor_unit_cost_usd ?? null,
-          actual_fx_rate:
-            sync.mode === "OUTSOURCED"
-              ? ((sync as any).actualFxRate ?? fxRate ?? null)
-              : (l as any).actual_fx_rate ?? null,
-          actual_fx_as_of:
-            sync.mode === "OUTSOURCED"
-              ? (((sync as any).actualFxRate ?? fxRate) ? new Date().toISOString().slice(0, 10) : (l as any).actual_fx_as_of ?? null)
-              : (l as any).actual_fx_as_of ?? null,
-          actual_fx_mode:
-            sync.mode === "OUTSOURCED"
-              ? (((sync as any).actualFxRate ?? fxRate) ? "MANUAL" : (l as any).actual_fx_mode ?? null)
-              : (l as any).actual_fx_mode ?? null,
-        } as WorkSheetLine;
-      });
+      const materialsForSave = Object.fromEntries(lines.map(line => [line.id, draftMaterials(line.id)]));
 
       const payload = {
         header: {
@@ -1069,7 +863,7 @@ export default function WorkSheetDetailPage() {
           notes: internalNotes || null,
         },
 
-        lines: syncedLines.map((l) => ({
+        lines: lines.map((l) => ({
           id: l.id,
           work_sheet_id: l.work_sheet_id,
           po_line_id: l.po_line_id ?? null,
@@ -1095,9 +889,13 @@ export default function WorkSheetDetailPage() {
           vendor_id: l.vendor_id ?? null,
           vendor_currency: l.vendor_currency ?? null,
           vendor_unit_cost_local: l.vendor_unit_cost_local ?? null,
-          vendor_unit_cost_usd: (l as any).vendor_unit_cost_usd ?? null,
           fx_rate: (l as any).fx_rate ?? null,
-          fx_as_of: (l as any).fx_as_of ?? null,
+          fx_as_of: l.fx_as_of ?? null,
+          fx_mode: l.fx_mode ?? null,
+          material_currency: l.material_currency ?? null,
+          planned_material_fx_rate: l.planned_material_fx_rate ?? null,
+          actual_material_fx_rate: l.actual_material_fx_rate ?? null,
+          sales_fx_rate: l.sales_fx_rate ?? null,
 
           vendor_ready_date: (l as any).vendor_ready_date ?? null,
           vendor_delivery_status: (l as any).vendor_delivery_status ?? null,
@@ -1109,15 +907,10 @@ export default function WorkSheetDetailPage() {
 
           actual_vendor_unit_cost_local:
             (l as any).actual_vendor_unit_cost_local ?? null,
-          actual_vendor_unit_cost_usd:
-            (l as any).actual_vendor_unit_cost_usd ?? null,
           actual_fx_rate: (l as any).actual_fx_rate ?? null,
           actual_fx_as_of: (l as any).actual_fx_as_of ?? null,
           actual_fx_mode: (l as any).actual_fx_mode ?? null,
 
-          actual_unit: (l as any).actual_unit ?? null,
-          actual_qty: (l as any).actual_qty ?? null,
-          actual_amt: (l as any).actual_amt ?? null,
         })),
 
         materialsByLineId: Object.fromEntries(
@@ -1203,7 +996,7 @@ export default function WorkSheetDetailPage() {
       const incomingMap = new Map(incomingLines.map((x) => [x.id, x]));
       const nextLines =
         incomingLines.length > 0
-          ? syncedLines.map((l) => {
+          ? lines.map((l) => {
               const saved = incomingMap.get(l.id);
               return saved ? ({ ...l, ...saved } as any) : l;
             })
@@ -1287,40 +1080,17 @@ export default function WorkSheetDetailPage() {
   }, [activeLine]);
 
 
-  const hasAnyActualUnitInput = React.useMemo(() => {
-    try {
-      const lineId = activeLine?.id ?? null;
-      const specs = (lineId ? materialsByLineId?.[lineId] : []) || [];
-      return (specs as any[]).some((sp: any) => {
-        const raw = (actualUnitInputBySpecId as any)?.[sp?.id];
-        const saved = (sp as any)?.actual_unit_cost;
-        return (raw != null && String(raw).trim() !== "") || (saved != null && saved !== "");
-      });
-    } catch {
-      return false;
-    }
-  }, [materialsByLineId, activeLine?.id, actualUnitInputBySpecId]);
+  const hasCompleteActual = activeLine
+    ? calculateWorkSheetCosts(activeLine, draftMaterials(activeLine.id)).actual.state === "ready"
+    : false;
 
   const onConfirmActualCost = async (mode: "IN_HOUSE" | "OUTSOURCED") => {
     if (!id) return;
 
     try {
-      // guards
-      if (mode === "IN_HOUSE") {
-        if (!hasAnyActualUnitInput) {
-          toast.error("Enter Actual Unit first", {
-            description:
-              "Materials 탭에서 Actual Unit을 최소 1개 이상 입력한 뒤 Confirm Actual을 눌러주세요.",
-          });
-          return;
-        }
-      } else {
-        if (!activeLine?.vendor_id) {
-          toast.error("Select Vendor first", {
-            description: "OUTSOURCED 모드에서는 Vendor를 먼저 선택해 주세요.",
-          });
-          return;
-        }
+      if (!activeLine || !hasCompleteActual || (mode === "OUTSOURCED" && !activeLine.vendor_id)) {
+        toast.error("Complete actual costs and exchange rates first.");
+        return;
       }
 
       setConfirmingActual(true);
@@ -1331,7 +1101,7 @@ export default function WorkSheetDetailPage() {
       const res = await fetch(`/api/work-sheets/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm_actual_cost: true }),
+        body: JSON.stringify({ confirm_actual_cost: true, line_id: activeLine.id }),
       });
 
       const j = await res.json().catch(() => null);
@@ -1357,7 +1127,7 @@ export default function WorkSheetDetailPage() {
       const res = await fetch(`/api/work-sheets/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ unlock_actual_cost: true }),
+        body: JSON.stringify({ unlock_actual_cost: true, line_id: activeLine?.id }),
       });
 
       const j = await res.json().catch(() => null);
@@ -1777,177 +1547,7 @@ export default function WorkSheetDetailPage() {
                     </TabsList>
 
                     <TabsContent value="spec" className="space-y-4">
-            {(() => {
-              const poSubtotal = Number(po?.subtotal ?? 0);
-              const poCurrency = (po?.currency ?? header?.currency ?? "USD") as string;
-              const totalQty = (lines || []).reduce((s: number, ln: any) => s + (Number(ln?.qty) || 0), 0) || 0;
-
-              const lineQty = Number((activeLine as any)?.qty ?? 0) || 0;
-
-              const directUnitPriceRaw =
-                (activeLine as any)?.unit_price ??
-                (activeLine as any)?.po_unit_price ??
-                (activeLine as any)?.price ??
-                null;
-              const directUnitPrice =
-                directUnitPriceRaw === null || directUnitPriceRaw === undefined || directUnitPriceRaw === ""
-                  ? null
-                  : Number(directUnitPriceRaw);
-
-              const lineAmountRaw =
-                (activeLine as any)?.amount ??
-                (activeLine as any)?.line_amount ??
-                (activeLine as any)?.total_amount ??
-                null;
-              const lineAmount =
-                lineAmountRaw === null || lineAmountRaw === undefined || lineAmountRaw === ""
-                  ? null
-                  : Number(lineAmountRaw);
-
-              const hasDirectUnitPrice = Number.isFinite(directUnitPrice as number);
-              const hasLineAmount = Number.isFinite(lineAmount as number) && lineQty > 0;
-
-              const unitPrice = hasDirectUnitPrice
-                ? Number(directUnitPrice)
-                : hasLineAmount
-                ? Number(lineAmount) / lineQty
-                : totalQty
-                ? poSubtotal / totalQty
-                : 0;
-
-              const unitPriceMeta = hasDirectUnitPrice
-                ? `PO Line Unit Price: ${Number(directUnitPrice).toFixed(4)}`
-                : hasLineAmount
-                ? `Line Amount: ${Number(lineAmount).toFixed(2)} / Qty: ${lineQty.toLocaleString()}`
-                : `PO Subtotal: ${poSubtotal.toFixed(2)} / Qty: ${totalQty.toLocaleString()}`;
-
-              // activeLineId can be typed as string | null, so guard before indexing
-              const _lineId = (activeLineId ?? (activeLine as any)?.id ?? "") as string;
-              const specs = _lineId ? (materialsByLineId?.[_lineId] || []) : [];
-              const isOutsourced = (resolvedProductionMode ?? "IN_HOUSE") === "OUTSOURCED";
-              const outsourcingType = resolveOutsourcingType(activeLine);
-
-              const inhouseActualRows = specs.reduce(
-                (acc: { hasActual: boolean; sum: number }, sp: any) => {
-                  const specId = String(sp?.id ?? "");
-                  const raw = specId ? actualUnitInputBySpecId?.[specId] : undefined;
-                  const saved = (sp as any)?.actual_unit_cost;
-                  const actualUnit =
-                    raw != null && String(raw).trim() !== ""
-                      ? parseDec4ToNumber(String(raw))
-                      : saved ?? null;
-
-                  if (actualUnit === null || actualUnit === undefined) return acc;
-
-                  const q = extractQtyFromNote(sp?.note) ?? 0;
-                  return {
-                    hasActual: true,
-                    sum: acc.sum + Number(q) * Number(actualUnit),
-                  };
-                },
-                { hasActual: false, sum: 0 }
-              );
-
-              const vendorActualRaw = activeLine?.id
-                ? vendorActualUnitInputByLineId?.[activeLine.id]
-                : undefined;
-              const vendorActualSaved = (activeLine as any)?.actual_vendor_unit_cost_local ?? null;
-              const vendorActualUnit =
-                vendorActualRaw != null && String(vendorActualRaw).trim() !== ""
-                  ? parseDec2ToNumber(String(vendorActualRaw))
-                  : vendorActualSaved;
-
-              const processingMaterialPlannedLocal = resolveProcessingMaterialLocal(activeLine, specs);
-              const processingMaterialActualLocal = inhouseActualRows.hasActual ? inhouseActualRows.sum : null;
-              const sync = calcLineActualSync(activeLine, specs, vendorActualRaw);
-
-              const hasActual = isOutsourced
-                ? (outsourcingType === "PROCESSING"
-                    ? ((processingMaterialActualLocal !== null && processingMaterialActualLocal !== undefined) ||
-                       (vendorActualUnit !== null && vendorActualUnit !== undefined))
-                    : (vendorActualUnit !== null && vendorActualUnit !== undefined))
-                : inhouseActualRows.hasActual;
-
-              const plannedUnitCostLocal: number = isOutsourced
-                ? (outsourcingType === "PROCESSING"
-                    ? processingMaterialPlannedLocal + (nnumNullable((activeLine as any)?.vendor_unit_cost_local) ?? 0)
-                    : (nnumNullable((activeLine as any)?.vendor_unit_cost_local) ?? 0))
-                : specs.reduce((s: number, sp: any) => {
-                    const q = extractQtyFromNote(sp?.note) ?? 0;
-                    const u = extractUnitCostFromNote(sp?.note) ?? 0;
-                    return s + q * u;
-                  }, 0);
-
-              const actualUnitCostLocal: number | null = isOutsourced
-                ? (outsourcingType === "PROCESSING"
-                    ? ((processingMaterialActualLocal ?? 0) + (vendorActualUnit ?? 0))
-                    : (vendorActualUnit ?? null))
-                : (inhouseActualRows.hasActual ? inhouseActualRows.sum : null);
-
-              const lineFxRate = nnumNullable((activeLine as any)?.fx_rate);
-              const plannedUnitCost: number = isOutsourced
-                ? ((sync as any)?.plannedUnit ?? 0)
-                : (calcPlannedUnitUsd(plannedUnitCostLocal, "CNY", lineFxRate) ?? 0);
-              const actualUnitCost: number | null = isOutsourced
-                ? ((sync as any)?.actualUnit ?? null)
-                : (actualUnitCostLocal === null ? null : calcPlannedUnitUsd(actualUnitCostLocal, "CNY", lineFxRate));
-
-              const marginUnit: number | null =
-                hasActual && actualUnitCost !== null ? unitPrice - actualUnitCost : null;
-              const marginPct: number | null =
-                hasActual && actualUnitCost !== null && unitPrice
-                  ? (marginUnit! / unitPrice) * 100
-                  : null;
-              const variance: number | null =
-                hasActual && actualUnitCost !== null ? actualUnitCost - plannedUnitCost : null;
-              const totalMargin: number | null =
-                marginUnit === null ? null : Math.round(marginUnit * lineQty * 10000) / 10000;
-              const plannedSubtext = isOutsourced
-                ? `${fmtMoney(plannedUnitCost)} USD (${fmtMoney(plannedUnitCostLocal)} ${(activeLine as any)?.vendor_currency ?? "CNY"})`
-                : (lineFxRate && lineFxRate > 0
-                    ? `Planned: ${fmtMoney(plannedUnitCost)} USD (${fmtMoney(plannedUnitCostLocal)} CNY / FX ${fmtMoney(lineFxRate)})`
-                    : `Planned: ${fmtMoney(plannedUnitCostLocal)} CNY`);
-
-              return (
-                <div className="grid gap-3 md:grid-cols-5 xl:grid-cols-5">
-                  <Card>
-                    <CardContent className="p-4">
-                      <div className="text-xs text-muted-foreground">Unit Price (PO Currency: {poCurrency})</div>
-                      <div className="mt-1 text-2xl font-semibold tabular-nums">{unitPrice.toFixed(4)}</div>
-                      <div className="mt-1 text-xs text-muted-foreground">{unitPriceMeta}</div>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="p-4">
-                      <div className="text-xs text-muted-foreground">Actual Unit Cost (USD)</div>
-                      <div className="mt-1 text-2xl font-semibold tabular-nums">{actualUnitCost === null ? "-" : actualUnitCost.toFixed(4)}</div>
-                      <div className="mt-1 text-xs text-muted-foreground">{plannedSubtext}</div>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="p-4">
-                      <div className="text-xs text-muted-foreground">Margin / Unit ({poCurrency})</div>
-                      <div className="mt-1 text-2xl font-semibold tabular-nums">{marginUnit === null ? "-" : marginUnit.toFixed(4)}</div>
-                      <div className="mt-1 text-xs text-muted-foreground">Variance: {variance === null ? "-" : `${variance >= 0 ? "+" : ""}${variance.toFixed(4)}`}</div>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="p-4">
-                      <div className="text-xs text-muted-foreground">Total Margin ({poCurrency})</div>
-                      <div className="mt-1 text-2xl font-semibold tabular-nums">{totalMargin === null ? "-" : totalMargin.toFixed(4)}</div>
-                      <div className="mt-1 text-xs text-muted-foreground">Unit Margin × Qty</div>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="p-4">
-                      <div className="text-xs text-muted-foreground">Margin %</div>
-                      <div className="mt-1 text-2xl font-semibold tabular-nums">{marginPct === null ? "-" : `${marginPct.toFixed(2)}%`}</div>
-                      <div className="mt-1 text-xs text-muted-foreground">Line Qty: {(lines || []).find((ln: any) => ln?.id === activeLineId)?.qty?.toLocaleString?.() ?? ""}</div>
-                    </CardContent>
-                  </Card>
-                </div>
-              );
-            })()}
+            {renderMarginSummary(activeLine)}
                       <div className="grid gap-3 md:grid-cols-2">
                         <div className="space-y-2">
                           <Label>JM Style No</Label>
@@ -2461,59 +2061,66 @@ export default function WorkSheetDetailPage() {
                       </div>
                     </TabsContent>
 
-                    {/* vendor tab ... (이하 네 원본 그대로) */}
           <TabsContent value="vendor" className="space-y-3">
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-base">Vendor / Margin Control</CardTitle>
+                <CardTitle className="text-base">Production Cost & Margin</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <div className="grid gap-3 md:grid-cols-4">
-                  {(() => {
-                    const specs = materialsByLineId[activeLine.id] ?? [];
-                    const sync = calcLineActualSync(
-                      activeLine,
-                      specs,
-                      vendorActualUnitInputByLineId[activeLine.id]
-                    );
-                    const plannedUnitUsd = sync.plannedUnit ?? sync.plannedAmt ?? 0;
-                    const plannedLocal = (sync as any).plannedUnitLocal ?? calcMaterialsPlannedAmt(specs);
-                    const actualLocalInhouse = specs.reduce((acc: number, sp: any) => {
-                      const specId = String(sp?.id ?? "");
-                      const raw = specId ? actualUnitInputBySpecId?.[specId] : undefined;
-                      const saved = (sp as any)?.actual_unit_cost;
-                      const actualUnit = raw != null && String(raw).trim() !== ""
-                        ? parseDec4ToNumber(String(raw))
-                        : saved ?? null;
-                      if (actualUnit === null || actualUnit === undefined) return acc;
-                      const qtyForActual = (sp as any)?.actual_qty ?? extractQtyFromNote(sp?.note) ?? 1;
-                      return acc + Number(qtyForActual) * Number(actualUnit);
-                    }, 0);
-                    const actualLocalOutsourced =
-                      (parseDec2ToNumber(vendorActualUnitInputByLineId[activeLine.id] ?? "") ??
-                        (activeLine as any)?.actual_vendor_unit_cost_local ?? null);
-                    const actualFx = ((activeLine as any)?.actual_fx_rate ?? (activeLine as any)?.fx_rate ?? null);
-                    const lineFx = nnumNullable((activeLine as any)?.fx_rate);
-                    const plannedDisplay = resolvedProductionMode === "IN_HOUSE" ? plannedLocal : plannedUnitUsd;
-                    const actualDisplay = resolvedProductionMode === "IN_HOUSE" ? actualLocalInhouse : (sync.actualUnit ?? 0);
-                    const deltaUnit = actualDisplay - plannedDisplay;
-                    const deltaPct = plannedDisplay ? (deltaUnit / plannedDisplay) * 100 : 0;
-
-                    return (
-                      <>
-                        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">{resolvedProductionMode === "IN_HOUSE" ? "Planned Unit Cost (Local)" : ((sync as any).outsourcingType === "PROCESSING" ? "Planned Total Unit Cost (USD)" : "Planned Vendor Unit Cost (USD)")}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{fmtMoney(plannedDisplay)}</div><div className="mt-1 text-xs text-muted-foreground">{resolvedProductionMode === "OUTSOURCED" ? (((sync as any).outsourcingType === "PROCESSING") ? `Material ${fmtMoney((sync as any).materialLocalPlanned ?? 0)} + Vendor ${fmtMoney((sync as any).vendorLocalPlanned ?? 0)} ${(activeLine as any)?.vendor_currency ?? "CNY"}` : fmtFxMeta((activeLine as any)?.vendor_currency ?? "CNY", plannedLocal, (activeLine as any)?.fx_rate ?? null)) : (lineFx && lineFx > 0 ? `USD ${fmtMoney(calcPlannedUnitUsd(plannedLocal, "CNY", lineFx) ?? 0)} @ FX ${fmtMoney(lineFx)}` : "IN_HOUSE planned sum")}</div></CardContent></Card>
-                        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">{resolvedProductionMode === "IN_HOUSE" ? "Actual Unit Cost (Local)" : "Actual Unit Cost (USD)"}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{fmtMoney(actualDisplay)}</div><div className="mt-1 text-xs text-muted-foreground">{resolvedProductionMode === "OUTSOURCED" ? fmtFxMeta((activeLine as any)?.vendor_currency ?? "USD", actualLocalOutsourced, actualFx) : (lineFx && lineFx > 0 ? `USD ${fmtMoney(calcPlannedUnitUsd(actualLocalInhouse, "CNY", lineFx) ?? 0)} @ FX ${fmtMoney(lineFx)}` : "IN_HOUSE actual sum")}</div></CardContent></Card>
-                        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">{resolvedProductionMode === "IN_HOUSE" ? "Δ Unit Cost (Local)" : "Δ Unit Cost (USD)"}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{`${deltaUnit >= 0 ? "+" : ""}${fmtMoney(deltaUnit)}`}</div></CardContent></Card>
-                        <Card><CardContent className="p-4"><div className="text-xs text-muted-foreground">Δ %</div><div className="mt-1 text-2xl font-semibold tabular-nums">{`${deltaPct >= 0 ? "+" : ""}${deltaPct.toFixed(2)}%`}</div></CardContent></Card>
-                      </>
-                    );
-                  })()}
+                {renderMarginSummary(activeLine)}
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {(resolvedProductionMode === "IN_HOUSE" || resolveOutsourcingType(activeLine) === "PROCESSING") && (
+                    <div className="space-y-1">
+                      <Label>Materials Currency</Label>
+                      <Select value={activeLine.material_currency ?? "CNY"} disabled={activeActualLocked}
+                        onValueChange={currency => updateLine(activeLine.id, { material_currency: currency,
+                          planned_material_fx_rate: null, actual_material_fx_rate: null })}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="CNY">CNY</SelectItem>
+                          <SelectItem value="USD">USD</SelectItem>
+                          <SelectItem value="VND">VND</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                  {([
+                    ...(resolvedProductionMode === "OUTSOURCED" && activeLine.vendor_currency && activeLine.vendor_currency !== "USD"
+                      ? [["actual_fx_rate", "Actual Vendor FX (Local / USD)"]]
+                      : resolvedProductionMode === "IN_HOUSE" && (activeLine.material_currency ?? "CNY") !== "CNY" &&
+                        (activeLine.inhouse_extra_material_actual || activeLine.inhouse_extra_processing_actual)
+                      ? [["actual_fx_rate", "Actual Extras FX (CNY / USD)"]] : []),
+                    ...(resolvedProductionMode === "OUTSOURCED" && resolveOutsourcingType(activeLine) === "PROCESSING"
+                        && (activeLine.material_currency ?? "CNY") !== "USD"
+                      ? [["planned_material_fx_rate", "Planned Materials FX (" + (activeLine.material_currency ?? "CNY") + " / USD)"]] : []),
+                    ...((resolvedProductionMode === "IN_HOUSE" || resolveOutsourcingType(activeLine) === "PROCESSING")
+                        && (activeLine.material_currency ?? "CNY") !== "USD"
+                      ? [["actual_material_fx_rate", "Actual Materials FX (" + (activeLine.material_currency ?? "CNY") + " / USD)"]] : []),
+                    ...((po?.currency ?? header?.currency) && String(po?.currency ?? header?.currency).toUpperCase() !== "USD"
+                      ? [["sales_fx_rate", "PO Sales FX Rate (Local / USD)"]] : []),
+                  ] as const).map(([key, label]) => (
+                    <div key={key} className="space-y-1">
+                      <Label htmlFor={key}>{label}</Label>
+                      <Input id={key} type="number" min="0" step="any"
+                        disabled={activeActualLocked && key.startsWith("actual_")}
+                        value={activeLine[key as keyof WorkSheetCostLine] as number ?? ""}
+                        onChange={e => {
+                          const rate = costNumber(e.target.value);
+                          const value = rate && rate > 0 ? rate : null;
+                          updateLine(activeLine.id, key === "actual_fx_rate"
+                            ? { actual_fx_rate: value, actual_fx_as_of: value ? new Date().toISOString().slice(0, 10) : null,
+                                actual_fx_mode: value ? "MANUAL" : null }
+                            : { [key]: value });
+                        }} />
+                    </div>
+                  ))}
                 </div>
                 <div className="grid gap-3 md:grid-cols-4">
                   <div className="space-y-1">
                     <Label>Production Mode</Label>
                     <Select
                       value={(resolvedProductionMode ?? "IN_HOUSE") as any}
+                      disabled={activeActualLocked}
                       onValueChange={(v) => {
                         if (!activeLine) return;
                         const nextMode = v as "IN_HOUSE" | "OUTSOURCED";
@@ -2552,7 +2159,8 @@ export default function WorkSheetDetailPage() {
                   <div className="space-y-1"> 
                     <Label>Outsourcing Type</Label>
                     <Select
-                      value={(resolveOutsourcingType(activeLine) ?? "FULL") as any}
+                      value={resolveOutsourcingType(activeLine)}
+                      disabled={activeActualLocked}
                       onValueChange={(v) => {
                         if (!activeLine) return;
                         const nextType = v as OutsourcingType;
@@ -2564,7 +2172,7 @@ export default function WorkSheetDetailPage() {
                               outsourcing_type: nextType,
                               internal_material_cost:
                                 nextType === "PROCESSING"
-                                  ? (nnumNullable((ln as any)?.internal_material_cost) ?? calcMaterialsPlannedAmt(materialsByLineId[activeLine.id] ?? []))
+                                  ? ln.internal_material_cost ?? null
                                   : null,
                             } as any;
                           })
@@ -2587,6 +2195,7 @@ export default function WorkSheetDetailPage() {
                     <Label>Vendor</Label>
                     <Select
                       value={(activeLine?.vendor_id ?? "NONE") as string}
+                      disabled={activeActualLocked}
                       onValueChange={(v) => {
                         if (!activeLine) return;
                         setLines((prev) =>
@@ -2631,10 +2240,12 @@ export default function WorkSheetDetailPage() {
                   <div className="space-y-1">
                     <Label>Vendor Currency</Label>
                     <Select
-                      value={(activeLine?.vendor_currency ?? "USD") as string}
+                      value={activeLine.vendor_currency ?? undefined}
+                      disabled={activeActualLocked}
                       onValueChange={(v) => {
                         if (!activeLine) return;
                         const next = v as string;
+                        setVendorFxInputByLineId(prev => ({ ...prev, [activeLine.id]: "" }));
                         setLines((prev) =>
                           (prev || []).map((ln) => {
                             if (ln.id !== activeLine.id) return ln;
@@ -2644,6 +2255,10 @@ export default function WorkSheetDetailPage() {
                             return ({
                               ...ln,
                               vendor_currency: next,
+                              fx_rate: null,
+                              actual_fx_rate: null,
+                              fx_as_of: null,
+                              actual_fx_as_of: null,
                               vendor_unit_cost_local: localUnit,
                               vendor_unit_cost_usd: calcPlannedUnitUsd(localUnit, next, fx),
                               actual_vendor_unit_cost_usd: calcActualVendorUnitUsd(actualLocal, next, (ln as any)?.actual_fx_rate ?? fx),
@@ -2658,15 +2273,17 @@ export default function WorkSheetDetailPage() {
                       <SelectContent>
                         <SelectItem value="USD">USD</SelectItem>
                         <SelectItem value="CNY">CNY</SelectItem>
+                        <SelectItem value="VND">VND</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
                   <div className="space-y-1">
-                    <Label>FX Rate ({(activeLine?.vendor_currency ?? "CNY")} per 1 USD)</Label>
+                    <Label>Planned Vendor FX ({activeLine.vendor_currency ?? "Local"} per 1 USD)</Label>
                     <Input
                       inputMode="decimal"
-                      placeholder={(activeLine?.vendor_currency ?? "CNY") === "USD" ? "1" : "7.20"}
+                      disabled={activeLine.vendor_currency === "USD"}
+                      placeholder={activeLine.vendor_currency === "USD" ? "1" : undefined}
                       value={
                         activeLine?.id
                           ? vendorFxInputByLineId[activeLine.id] ?? ""
@@ -2675,8 +2292,8 @@ export default function WorkSheetDetailPage() {
                       onChange={(e) => {
                         if (!activeLine?.id) return;
                         const raw0 = e.target.value;
-                        const raw = normalizeDec2Input(raw0);
-                        if (raw !== "" && !DEC2_RE.test(raw)) return;
+                        const raw = normalizeDec4Input(raw0);
+                        if (raw !== "" && !DEC4_RE.test(raw)) return;
 
                         const lineId = activeLine.id;
                         setVendorFxInputByLineId((prev) => ({
@@ -2684,15 +2301,14 @@ export default function WorkSheetDetailPage() {
                           [lineId]: raw,
                         }));
 
-                        const n = parseDec2ToNumber(raw);
+                        const n = parseDec4ToNumber(raw);
                         setLines((prev) =>
                           (prev || []).map((ln) => {
                             if (ln.id !== lineId) return ln;
                             const manualLocal =
-                              parseDec2ToNumber(vendorUnitInputByLineId[lineId] ?? "") ??
+                              parseDec4ToNumber(vendorUnitInputByLineId[lineId] ?? "") ??
                               nnumNullable((ln as any)?.vendor_unit_cost_local) ??
                               null;
-                            const actualLocal = (ln as any)?.actual_vendor_unit_cost_local ?? null;
                             return {
                               ...(ln as any),
                               fx_rate: n,
@@ -2700,10 +2316,6 @@ export default function WorkSheetDetailPage() {
                               fx_as_of: new Date().toISOString().slice(0, 10),
                               vendor_unit_cost_local: manualLocal,
                               vendor_unit_cost_usd: calcPlannedUnitUsd(manualLocal, ((ln as any)?.vendor_currency ?? "CNY"), n),
-                              actual_fx_rate: n,
-                              actual_fx_mode: "MANUAL",
-                              actual_fx_as_of: new Date().toISOString().slice(0, 10),
-                              actual_vendor_unit_cost_usd: calcActualVendorUnitUsd(actualLocal, ((ln as any)?.vendor_currency ?? "CNY"), n),
                             } as any;
                           })
                         );
@@ -2713,7 +2325,7 @@ export default function WorkSheetDetailPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <Label>Internal Material Cost</Label>
+                    <Label>Internal Material Cost ({activeLine.material_currency ?? "CNY"})</Label>
                     <Input
                       inputMode="decimal"
                       placeholder="0.00"
@@ -2721,9 +2333,9 @@ export default function WorkSheetDetailPage() {
                       onChange={(e) => {
                         if (!activeLine?.id) return;
                         const raw0 = e.target.value;
-                        if (raw0 !== "" && !DEC2_RE.test(raw0)) return;
-                        const raw = normalizeDec2Input(raw0);
-                        const n = parseDec2ToNumber(raw);
+                        if (raw0 !== "" && !DEC4_RE.test(raw0)) return;
+                        const raw = normalizeDec4Input(raw0);
+                        const n = parseDec4ToNumber(raw);
                         const lineId = activeLine.id;
 
                         setInternalMaterialInputByLineId((prev) => ({
@@ -2744,7 +2356,7 @@ export default function WorkSheetDetailPage() {
                       disabled={resolveOutsourcingType(activeLine) !== "PROCESSING"}
                     />
                     <div className="text-[11px] text-muted-foreground">
-                      PROCESSING일 때만 사용. 소숫점 이하 2자리까지 입력 가능합니다. 비워두면 Materials 탭 합계를 사용합니다.
+                      PROCESSING일 때만 사용. 소수점 이하 4자리까지 입력 가능합니다. 비워두면 Materials 탭 합계를 사용합니다.
                     </div>
                   </div>
 
@@ -2752,7 +2364,7 @@ export default function WorkSheetDetailPage() {
                     <Label>{resolveOutsourcingType(activeLine) === "PROCESSING" ? "Processing Unit Price" : "Vendor Unit Price"}</Label>
                     <Input
                       inputMode="decimal"
-                      placeholder="0.00"
+                      placeholder="Not entered"
                       value={
                         activeLine?.id
                           ? vendorUnitInputByLineId[activeLine.id] ?? ""
@@ -2761,9 +2373,9 @@ export default function WorkSheetDetailPage() {
                       onChange={(e) => {
                         if (!activeLine?.id) return;
                         const raw0 = e.target.value;
-                        const raw = normalizeDec2Input(raw0);
+                        const raw = normalizeDec4Input(raw0);
                         // hard guard for non-matching patterns
-                        if (raw !== "" && !DEC2_RE.test(raw)) return;
+                        if (raw !== "" && !DEC4_RE.test(raw)) return;
 
                         const lineId = activeLine.id;
                         setVendorUnitInputByLineId((prev) => ({
@@ -2771,7 +2383,7 @@ export default function WorkSheetDetailPage() {
                           [lineId]: raw,
                         }));
 
-                        const n = parseDec2ToNumber(raw);
+                        const n = parseDec4ToNumber(raw);
                         setLines((prev) =>
                           (prev || []).map((ln) => {
                             if (ln.id !== lineId) return ln;
@@ -2788,10 +2400,10 @@ export default function WorkSheetDetailPage() {
                       disabled={(resolvedProductionMode ?? "IN_HOUSE") !== "OUTSOURCED"}
                     />
                     <div className="text-[11px] text-muted-foreground">
-                      {resolveOutsourcingType(activeLine) === "PROCESSING" ? "가공비 단가(로컬통화)입니다. 소수점 2자리까지 입력." : "완제품 외주 단가(로컬통화)입니다. 소수점 2자리까지 입력."}
+                      {resolveOutsourcingType(activeLine) === "PROCESSING" ? "가공비 단가(로컬통화)입니다. 소수점 4자리까지 입력." : "완제품 외주 단가(로컬통화)입니다. 소수점 4자리까지 입력."}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
-                      USD Preview: {fmtMoney(calcPlannedUnitUsd(activeLine?.vendor_unit_cost_local ?? null, activeLine?.vendor_currency ?? "CNY", (activeLine as any)?.fx_rate ?? null) ?? 0)}
+                      USD Preview: {formatUnitPreview(calcPlannedUnitUsd(activeLine?.vendor_unit_cost_local ?? null, activeLine?.vendor_currency ?? "CNY", (activeLine as any)?.fx_rate ?? null))}
                     </div>
                   </div>
 
@@ -2800,7 +2412,7 @@ export default function WorkSheetDetailPage() {
                     <Label>Vendor Actual Unit Cost (Local Currency)</Label>
                     <Input
                       inputMode="decimal"
-                      placeholder="0.00"
+                      placeholder="Not entered"
                       value={
                         activeLine?.id
                           ? vendorActualUnitInputByLineId[activeLine.id] ?? ""
@@ -2809,8 +2421,8 @@ export default function WorkSheetDetailPage() {
                       onChange={(e) => {
                         if (!activeLine?.id) return;
                         const raw0 = e.target.value;
-                        const raw = normalizeDec2Input(raw0);
-                        if (raw !== "" && !DEC2_RE.test(raw)) return;
+                        const raw = normalizeDec4Input(raw0);
+                        if (raw !== "" && !DEC4_RE.test(raw)) return;
 
                         const lineId = activeLine.id;
                         setVendorActualUnitInputByLineId((prev) => ({
@@ -2818,12 +2430,12 @@ export default function WorkSheetDetailPage() {
                           [lineId]: raw,
                         }));
 
-                        const n = parseDec2ToNumber(raw);
+                        const n = parseDec4ToNumber(raw);
                         setLines((prev) =>
                           (prev || []).map((ln) => {
                             if (ln.id !== lineId) return ln;
                             const cur = (ln as any)?.vendor_currency ?? "CNY";
-                            const fx = nnumNullable((ln as any)?.fx_rate) ?? null;
+                            const fx = ln.actual_fx_rate ?? null;
                             return ({
                               ...ln,
                               actual_vendor_unit_cost_local: n,
@@ -2835,13 +2447,13 @@ export default function WorkSheetDetailPage() {
                           })
                         );
                       }}
-                      disabled={(resolvedProductionMode ?? "IN_HOUSE") !== "OUTSOURCED"}
+                      disabled={activeActualLocked || (resolvedProductionMode ?? "IN_HOUSE") !== "OUTSOURCED"}
                     />
                     <div className="text-[11px] text-muted-foreground">
                       실제 지급/정산된 하청 단가(로컬통화)입니다. 현재 통화: {(activeLine?.vendor_currency ?? "USD").toUpperCase()}.
                     </div>
                     <div className="text-[11px] text-muted-foreground">
-                      USD Preview: {fmtMoney(calcActualVendorUnitUsd(parseDec2ToNumber(activeLine?.id ? vendorActualUnitInputByLineId[activeLine.id] ?? "" : "") ?? (activeLine as any)?.actual_vendor_unit_cost_local ?? null, activeLine?.vendor_currency ?? "CNY", (activeLine as any)?.actual_fx_rate ?? (activeLine as any)?.fx_rate ?? null) ?? 0)}
+                      USD Preview: {formatUnitPreview(calcActualVendorUnitUsd(parseDec4ToNumber(activeLine?.id ? vendorActualUnitInputByLineId[activeLine.id] ?? "" : "") ?? (activeLine as any)?.actual_vendor_unit_cost_local ?? null, activeLine?.vendor_currency ?? "CNY", activeLine.actual_fx_rate))}
                     </div>
                   </div>
 
@@ -2853,7 +2465,7 @@ export default function WorkSheetDetailPage() {
                 ) : (
                   <>
                     <div className="space-y-1">
-                      <Label>FX Rate (CNY per 1 USD)</Label>
+                      <Label>Planned Materials FX ({activeLine.material_currency ?? "CNY"} per 1 USD)</Label>
                       <Input
                         inputMode="decimal"
                         placeholder="7.20"
@@ -2981,7 +2593,7 @@ export default function WorkSheetDetailPage() {
                       activeActualLocked ||
                       confirmingActual ||
                       (resolvedProductionMode ?? "IN_HOUSE") !== "IN_HOUSE" ||
-                      !hasAnyActualUnitInput
+                      !hasCompleteActual
                     }
                   >
                     {activeActualLocked
@@ -3001,7 +2613,7 @@ export default function WorkSheetDetailPage() {
                       activeActualLocked ||
                       confirmingActual ||
                       (resolvedProductionMode ?? "IN_HOUSE") !== "OUTSOURCED" ||
-                      !activeLine?.vendor_id
+                      !activeLine?.vendor_id || !hasCompleteActual
                     }
                   >
                     {activeActualLocked
