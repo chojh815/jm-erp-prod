@@ -453,7 +453,7 @@ export default function ShipmentsCreateFromPoPage() {
   );
 
   const onKeyDownSearch = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") handleSearchPo();
+    if (e.key === "Enter" && !loading && !saving && !poLoading) handleSearchPo();
   };
 
   const loadPoLines = React.useCallback(
@@ -540,66 +540,77 @@ export default function ShipmentsCreateFromPoPage() {
     [supabase, loadShippedAggByPoLine]
   );
 
-  const handleTogglePo = React.useCallback(
-    async (po: PoHeader) => {
-      const poId = po?.id;
-      if (!poId) return;
+  const updatePoSelection = async (pos: PoHeader[], checked: boolean) => {
+    if (loading || saving || poLoading || !pos.length) return;
 
-      const already = selectedPoIds.includes(poId);
-      if (already) {
-        setSelectedPoIds((prev) => prev.filter((x) => x !== poId));
-        setSelectedHeaders((prev) => prev.filter((x) => x.id !== poId));
-        setAllocs((prev) => prev.filter((r) => r.po_id !== poId));
-        return;
-      }
+    if (!checked) {
+      const ids = new Set(pos.map((po) => po.id));
+      setSelectedPoIds((prev) => prev.filter((id) => !ids.has(id)));
+      setSelectedHeaders((prev) => prev.filter((po) => !ids.has(po.id)));
+      setAllocs((prev) => prev.filter((row) => !ids.has(row.po_id)));
+      return;
+    }
 
-      const buyerKey = pickFirst(po, ["buyer_company_id", "buyer_id", "company_id"]);
-      if (!buyerKey) {
-        alert("선택한 PO에 buyer_id가 없습니다. 먼저 PO에 buyer_id가 저장되어야 합니다.");
-        return;
-      }
-      if (selectedBuyerId && buyerKey !== selectedBuyerId) {
-        alert("같은 Buyer의 PO만 한 Shipment로 묶을 수 있습니다.");
-        return;
-      }
+    const pending = pos.filter((po) => !selectedPoIds.includes(po.id));
+    if (!pending.length) return;
 
-      setLoading(true);
-      try {
-        const { fixedPo, rows } = await loadPoLines(po);
-        const buyerKey2 = pickFirst(fixedPo, ["buyer_company_id", "buyer_id", "company_id"]);
-        if (!buyerKey2) {
-          alert("buyer_id 가 PO에 없습니다. PO에 buyer_id가 저장되어 있어야 합니다.");
-          return;
+    const buyerIds = pending.map((po) => pickFirst(po, ["buyer_company_id", "buyer_id", "company_id"]));
+    if (buyerIds.some((buyerId) => !buyerId)) {
+      alert("선택한 PO에 buyer_id가 없습니다. 먼저 PO에 buyer_id가 저장되어야 합니다.");
+      return;
+    }
+    const buyerId = selectedBuyerId || buyerIds[0];
+    if (buyerIds.some((key) => key !== buyerId)) {
+      alert("같은 Buyer의 PO만 한 Shipment로 묶을 수 있습니다.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const loaded: Awaited<ReturnType<typeof loadPoLines>>[] = [];
+      const batchSize = 5;
+      for (let i = 0; i < pending.length; i += batchSize) {
+        const batch = await Promise.allSettled(pending.slice(i, i + batchSize).map(loadPoLines));
+        for (const result of batch) {
+          if (result.status === "rejected") throw result.reason;
+          loaded.push(result.value);
         }
-        if (selectedBuyerId && buyerKey2 !== selectedBuyerId) {
-          alert("같은 Buyer의 PO만 한 Shipment로 묶을 수 있습니다.");
-          return;
-        }
-
-        if (rows.length === 0) {
-          alert("이 PO는 이미 전량 shipment 생성되어 남은 수량이 없습니다.");
-          return;
-        }
-
-        setSelectedPoIds((prev) => [...prev, fixedPo.id]);
-        setSelectedHeaders((prev) => [...prev, fixedPo]);
-        setAllocs((prev) => {
-          const next = [...prev, ...rows];
-          next.sort((a, b) => {
-            if (a.po_no !== b.po_no) return a.po_no.localeCompare(b.po_no);
-            return (a.line_no ?? 0) - (b.line_no ?? 0);
-          });
-          return next;
-        });
-      } catch (e: any) {
-        console.error(e);
-        alert(`PO 라인 로딩 실패: ${e?.message ?? e}`);
-      } finally {
-        setLoading(false);
       }
-    },
-    [selectedPoIds, selectedBuyerId, loadPoLines]
+
+      const selected = loaded.filter(({ rows }) => rows.length > 0);
+      const unavailable = new Set(loaded.filter(({ rows }) => !rows.length).map(({ fixedPo }) => fixedPo.id));
+      if (unavailable.size) {
+        setPoList((prev) => prev.filter((po) => !unavailable.has(po.id)));
+        alert("선적 가능 수량이 없는 PO는 선택에서 제외했습니다.");
+      }
+      if (!selected.length) return;
+
+      setSelectedPoIds((prev) => [...prev, ...selected.map(({ fixedPo }) => fixedPo.id)]);
+      setSelectedHeaders((prev) => [...prev, ...selected.map(({ fixedPo }) => fixedPo)]);
+      setAllocs((prev) =>
+        [...prev, ...selected.flatMap(({ rows }) => rows)].sort((a, b) => {
+          if (a.po_no !== b.po_no) return a.po_no.localeCompare(b.po_no);
+          return (a.line_no ?? 0) - (b.line_no ?? 0);
+        })
+      );
+    } catch (e: any) {
+      console.error(e);
+      alert(`PO 라인 로딩 실패: ${e?.message ?? e}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const visibleBuyers = new Set(
+    poList.map((po) => pickFirst(po, ["buyer_company_id", "buyer_id", "company_id"])).filter(Boolean)
   );
+  const selectAllBuyerId = selectedBuyerId || (visibleBuyers.size === 1 ? Array.from(visibleBuyers)[0] : null);
+  const selectablePos = selectAllBuyerId ? poList.filter(
+    (po) => pickFirst(po, ["buyer_company_id", "buyer_id", "company_id"]) === selectAllBuyerId
+  ) : [];
+  const selectedVisibleCount = selectablePos.filter((po) => selectedPoIds.includes(po.id)).length;
+  const allVisibleSelected = selectablePos.length > 0 && selectedVisibleCount === selectablePos.length;
+  const selectionBusy = loading || saving || poLoading;
 
   const clearSelection = React.useCallback(() => {
     setSelectedPoIds([]);
@@ -798,10 +809,10 @@ export default function ShipmentsCreateFromPoPage() {
                 onKeyDown={onKeyDownSearch}
                 placeholder="Search PO / Buyer / Brand / Destination..."
               />
-              <Button onClick={() => handleSearchPo()} disabled={poLoading}>
+              <Button onClick={() => handleSearchPo()} disabled={selectionBusy}>
                 {poLoading ? "Searching..." : "Search"}
               </Button>
-              <Button variant="outline" onClick={clearSelection} disabled={!selectedPoIds.length}>
+              <Button variant="outline" onClick={clearSelection} disabled={selectionBusy || !selectedPoIds.length}>
                 Clear
               </Button>
             </div>
@@ -820,6 +831,9 @@ export default function ShipmentsCreateFromPoPage() {
               )}
               <div className="text-xs text-muted-foreground mt-1">
                 * 한 Shipment에는 <span className="font-semibold">같은 Buyer</span>의 PO만 선택 가능합니다.
+                {!selectedBuyerId && visibleBuyers.size > 1 && (
+                  <div>여러 Buyer가 나오면 PO 한 건을 먼저 선택한 뒤 전체 선택을 눌러 주세요.</div>
+                )}
               </div>
             </div>
 
@@ -827,7 +841,18 @@ export default function ShipmentsCreateFromPoPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[70px]">Select</TableHead>
+                    <TableHead className="w-[70px]">
+                      <Checkbox
+                        aria-label="Select all visible POs for the same buyer"
+                        title={allVisibleSelected ? "Deselect all shown POs" : "Select all shown POs"}
+                        checked={allVisibleSelected}
+                        ref={(input) => {
+                          if (input) input.indeterminate = selectedVisibleCount > 0 && !allVisibleSelected;
+                        }}
+                        disabled={selectionBusy || !selectablePos.length}
+                        onCheckedChange={(checked) => void updatePoSelection(selectablePos, checked)}
+                      />
+                    </TableHead>
                     <TableHead>PO No</TableHead>
                     <TableHead>Buyer</TableHead>
                     <TableHead>Brand</TableHead>
@@ -856,8 +881,8 @@ export default function ShipmentsCreateFromPoPage() {
                         <TableCell>
                           <Checkbox
                             checked={checked}
-                            disabled={disabled}
-                            onCheckedChange={() => handleTogglePo(h)}
+                            disabled={disabled || selectionBusy}
+                            onCheckedChange={(checked) => void updatePoSelection([h], checked)}
                           />
                         </TableCell>
                         <TableCell className="font-medium">{poNo}</TableCell>
