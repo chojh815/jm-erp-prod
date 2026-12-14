@@ -176,9 +176,13 @@ function physicalCartonCount(lines: Array<Pick<PackingListLine, "carton_no_from"
   return lines.reduce((sum, line) => sum + n(line.cartons, 0), 0);
 }
 
-/** ✅ FIX: safeNum 누락으로 빌드 에러 → n()을 그대로 alias로 제공 */
-function safeNum(v: any, fallback = 0) {
-  return n(v, fallback);
+// A shared-carton line carries its own quantity and adds no physical carton.
+function cartonsForQuantity(cartons: number) {
+  return cartons > 0 ? cartons : 1;
+}
+
+function qtyPerCarton(line: Pick<PackingListLine, "qty" | "cartons">) {
+  return n(line.qty, 0) / cartonsForQuantity(n(line.cartons, 0));
 }
 
 function isDec2Input(s: string) {
@@ -949,7 +953,7 @@ export default function PackingListDetailPage() {
 
         for (const l of g.lines) {
           const cartons = n(l.cartons, 0);
-          const qtyPerCtn = cartons > 0 ? Math.round(n(l.qty, 0) / cartons) : 0;
+          const qtyPerCtn = Math.round(qtyPerCarton(l));
           const nwc = n(l.nw_per_carton, 0);
           const gwc = n(l.gw_per_carton, 0);
           const cbmc = n(l.cbm_per_carton, 0);
@@ -1244,8 +1248,7 @@ export default function PackingListDetailPage() {
       let rowNo = tableStart + 1;
       for (const g of groupByPoForPdf(alive)) {
         for (const l of g.lines) {
-          const cartons = n(l.cartons, 0);
-          const qtyPerCtn = cartons > 0 ? Math.round(n(l.qty, 0) / cartons) : 0;
+          const qtyPerCtn = Math.round(qtyPerCarton(l));
           const desc = s(l.description);
           const cleanDesc = desc.toUpperCase().includes("LAST CTN")
             ? desc.replace(/\s*\(LAST CTN\)\s*/i, "").trim()
@@ -1640,9 +1643,7 @@ export default function PackingListDetailPage() {
                   {lines.map((l, idx) => {
                     const r = recomputeLine(l);
                     const ct = fmtCartonRange(r.carton_no_from, r.carton_no_to);
-                    const cartons = Number(r.cartons ?? 0);
-                    const qtyPerCtn =
-                      cartons > 0 ? Number(r.qty || 0) / cartons : Number(r.qty || 0);
+                    const qtyPerCtn = qtyPerCarton(r);
 
                     return (
                       <tr key={`${l.id}_${idx}`} className={l.is_deleted ? "opacity-40" : ""}>
@@ -1683,18 +1684,9 @@ export default function PackingListDetailPage() {
                             onChange={(e) => {
                               const nextCartons = n(e.target.value, 0);
 
-                              // Keep Qty/CTN stable when Cartons changes:
-                              // derive current Qty/CTN from (qty / cartons) BEFORE update
-                              const currentCartons = Math.max(0, n(r.cartons, 0));
-                              const currentQty = Math.max(0, Math.round(safeNum(r.qty, 0)));
-                              const baseQtyPerCtn =
-                                currentCartons > 0
-                                  ? Math.round(currentQty / currentCartons)
-                                  : currentQty;
-
                               const nextQty =
-                                Math.max(0, Math.round(baseQtyPerCtn)) *
-                                Math.max(0, nextCartons);
+                                Math.max(0, Math.round(qtyPerCarton(r))) *
+                                cartonsForQuantity(nextCartons);
 
                               setLines((prev) => {
                                 const next = prev.slice();
@@ -1720,7 +1712,7 @@ export default function PackingListDetailPage() {
                               const cleaned = raw.replace(/[^\d]/g, "");
                               const next = cleaned === "" ? 0 : parseInt(cleaned, 10);
 
-                              const nextQty = Math.max(0, next) * Math.max(0, n(r.cartons, 0));
+                              const nextQty = Math.max(0, next) * cartonsForQuantity(n(r.cartons, 0));
                               onLineChange(idx, { qty: nextQty });
                             }}
                           />
