@@ -1043,6 +1043,7 @@ if (!("fx_as_of" in incoming)) {
 }
 
 const allowed = [
+          "description",
           "work_notes",
           "qc_points",
           "packing_notes",
@@ -1213,6 +1214,7 @@ const allowed = [
             if (["material_currency", "planned_material_fx_rate", "actual_material_fx_rate", "sales_fx_rate"].includes(missingCol)) {
               return bad("Apply the Work Sheet cost schema migration before saving costs.", 500);
             }
+            if (missingCol === "description") return bad(lUpErr.message, 500);
             delete (patch as any)[missingCol];
             tries++;
             continue;
