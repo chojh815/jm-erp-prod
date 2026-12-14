@@ -1,3 +1,4 @@
+import { loadInvoiceCourierTracking } from "@/lib/invoiceCourierTracking";
 import { validateInvoiceSave } from "@/lib/shippingQuantityGuard";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -147,10 +148,12 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     }));
 
     const computed = computeTotalAmount(lines);
+    const courierTracking = await loadInvoiceCourierTracking(header, lines);
 
     return ok({
       header: normalizeHeaderOut(header, computed),
       lines,
+      courier_tracking: courierTracking,
       meta: {
         locked: isConfirmedStatus(header.status),
         lock_reason: isConfirmedStatus(header.status)

@@ -116,6 +116,7 @@ export default function PackingListPdfPage() {
   }
 
   const header = data?.header || {};
+  const courierTracking: string[] = Array.isArray(data?.courier_tracking) ? data.courier_tracking : [];
   const lines: AnyObj[] = Array.isArray(data?.lines) ? data.lines : [];
   const totals = data?.totals || {};
   const resolvedStampUrl = (header?.stamp_url ?? "").toString() || getStampUrlByOrigin(header?.shipping_origin_code);
@@ -244,6 +245,12 @@ export default function PackingListPdfPage() {
           </tr>
         </tbody>
       </table>
+
+      {courierTracking.length > 0 && (
+        <div style={{ margin: "10px 0", fontSize: 13, fontWeight: 700, overflowWrap: "anywhere" }}>
+          {courierTracking.map((entry) => <div key={entry}>{entry}</div>)}
+        </div>
+      )}
 
       <table className="lines">
         <thead>

@@ -4,6 +4,8 @@ import * as React from "react";
 import AppShell from "@/components/layout/AppShell";
 import type { AppRole } from "@/config/menuConfig";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
+import { getPoCourierCarrier, normalizeCourierCarrier } from "@/lib/courierCarrier";
+import { CourierCarrierSelect } from "@/components/ui/courier-carrier-select";
 
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -92,6 +94,7 @@ type AllocationRow = {
 
   ship_mode: ShipMode;
   carrier: string;
+  courierCarrier: string;
   tracking_no: string;
 };
 
@@ -256,6 +259,7 @@ export default function ShipmentsCreateFromPoPage() {
               include: true,
               ship_mode: mode,
               carrier: "",
+              courierCarrier: getPoCourierCarrier(header, ln.courier_carrier),
               tracking_no: "",
             };
           }).filter((r) => r.shipped_qty > 0);
@@ -360,7 +364,7 @@ export default function ShipmentsCreateFromPoPage() {
         po_line_id: r.po_line_id,
         shipped_qty: num(r.shipped_qty, 0),
         ship_mode: r.ship_mode,
-        carrier: safe(r.carrier),
+        carrier: r.ship_mode === "COURIER" ? normalizeCourierCarrier(r.courierCarrier) : safe(r.carrier),
         tracking_no: safe(r.tracking_no),
       }));
 
@@ -643,12 +647,19 @@ export default function ShipmentsCreateFromPoPage() {
                             </Select>
                           </TableCell>
                           <TableCell>
-                            <Input
-                              value={r.carrier}
-                              onChange={(e) => updateAlloc(r.id, { carrier: e.target.value })}
-                              placeholder={r.ship_mode === "COURIER" ? "DHL/UPS/..." : ""}
-                              disabled={!r.include}
-                            />
+                            {r.ship_mode === "COURIER" ? (
+                              <CourierCarrierSelect
+                                value={r.courierCarrier}
+                                onChange={(value) => updateAlloc(r.id, { courierCarrier: value })}
+                                disabled={!r.include}
+                              />
+                            ) : (
+                              <Input
+                                value={r.carrier}
+                                onChange={(e) => updateAlloc(r.id, { carrier: e.target.value })}
+                                disabled={!r.include}
+                              />
+                            )}
                           </TableCell>
                           <TableCell>
                             <Input

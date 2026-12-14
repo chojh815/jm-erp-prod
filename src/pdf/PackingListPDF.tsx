@@ -82,9 +82,10 @@ const styles = StyleSheet.create({
 export interface PackingListPDFProps {
   header: PackingPdfHeader;
   lines: PackingPdfLine[];
+  courierTracking?: string[];
 }
 
-const PackingListPDF: React.FC<PackingListPDFProps> = ({ header, lines }) => {
+const PackingListPDF: React.FC<PackingListPDFProps> = ({ header, lines, courierTracking = [] }) => {
   return (
     <Document>
       <Page size="A4" style={styles.page}>
@@ -111,6 +112,10 @@ const PackingListPDF: React.FC<PackingListPDFProps> = ({ header, lines }) => {
           <Text style={styles.fieldLabel}>Destination</Text>
           <Text style={styles.fieldValue}>{header.destination}</Text>
         </View>
+
+        {courierTracking.map((entry) => (
+          <Text key={entry} style={styles.fieldValue}>{entry}</Text>
+        ))}
 
         {/* Table */}
         <View style={styles.table}>

@@ -45,6 +45,7 @@ export interface InvoiceLinePDF {
 interface Props {
   header: InvoiceHeaderPDF;
   lines: InvoiceLinePDF[];
+  courierTracking?: string[];
 }
 
 const styles = StyleSheet.create({
@@ -104,7 +105,7 @@ const styles = StyleSheet.create({
   },
 });
 
-const CommercialInvoicePDF: React.FC<Props> = ({ header, lines }) => {
+const CommercialInvoicePDF: React.FC<Props> = ({ header, lines, courierTracking = [] }) => {
   const safe = (v: any) => (v === null || v === undefined ? "" : String(v));
   const num = (v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0);
   const hasThreeDecimalUnitPrice = (v: any) => {
@@ -169,6 +170,10 @@ const CommercialInvoicePDF: React.FC<Props> = ({ header, lines }) => {
             <Text style={styles.value}>{safe(header.status)}</Text>
           </View>
         </View>
+
+        {courierTracking.map((entry) => (
+          <Text key={entry} style={[styles.value, { fontWeight: "bold" }]}>{entry}</Text>
+        ))}
 
         {/* Lines Table */}
         <View style={styles.table}>

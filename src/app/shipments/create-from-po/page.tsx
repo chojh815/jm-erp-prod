@@ -12,6 +12,8 @@ import { useRouter } from "next/navigation";
 import AppShell from "@/components/layout/AppShell";
 import type { AppRole } from "@/config/menuConfig";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
+import { getPoCourierCarrier, normalizeCourierCarrier } from "@/lib/courierCarrier";
+import { CourierCarrierSelect } from "@/components/ui/courier-carrier-select";
 
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -140,6 +142,7 @@ type AllocationRow = {
   include: boolean;
   ship_mode: ShipMode;
   carrier: string;
+  courierCarrier: string;
   tracking_no: string;
 };
 
@@ -205,8 +208,20 @@ export default function ShipmentsCreateFromPoPage() {
       setSearchText(typeof draft.searchText === "string" ? draft.searchText : "");
       setPoList(Array.isArray(draft.poList) ? draft.poList : []);
       setSelectedPoIds(Array.isArray(draft.selectedPoIds) ? draft.selectedPoIds : []);
-      setSelectedHeaders(Array.isArray(draft.selectedHeaders) ? draft.selectedHeaders : []);
-      setAllocs(Array.isArray(draft.allocs) ? draft.allocs : []);
+      const headers = Array.isArray(draft.selectedHeaders) ? draft.selectedHeaders : [];
+      setSelectedHeaders(headers);
+      const headersById = new Map(headers.map((header) => [header.id, header]));
+      const rows = Array.isArray(draft.allocs) ? draft.allocs : [];
+      setAllocs(rows.map((row) => {
+        if (typeof row.courierCarrier === "string") return row;
+        const isCourier = row.ship_mode === "COURIER";
+        return {
+          ...row,
+          carrier: isCourier ? "" : row.carrier,
+          courierCarrier: (isCourier ? normalizeCourierCarrier(row.carrier) : "") ||
+            getPoCourierCarrier(headersById.get(row.po_id)),
+        };
+      }));
     } catch (e) {
       console.warn("Failed to restore shipment draft:", e);
       window.localStorage.removeItem(SHIPMENT_CREATE_DRAFT_KEY);
@@ -509,6 +524,7 @@ export default function ShipmentsCreateFromPoPage() {
             include: remainingQty > 0,
             ship_mode: mode,
             carrier: "",
+            courierCarrier: getPoCourierCarrier(fixedPo, ln.courier_carrier),
             tracking_no: "",
           };
         })
@@ -710,7 +726,7 @@ export default function ShipmentsCreateFromPoPage() {
       po_line_id: r.po_line_id,
       shipped_qty: num(r.shipped_qty, 0),
       ship_mode: r.ship_mode,
-      carrier: safe(r.carrier),
+      carrier: r.ship_mode === "COURIER" ? normalizeCourierCarrier(r.courierCarrier) : safe(r.carrier),
       tracking_no: safe(r.tracking_no),
       cartons: num(r.cartons, 0),
       gw_per_ctn: num(r.gw_per_ctn, 0),
@@ -1092,12 +1108,19 @@ export default function ShipmentsCreateFromPoPage() {
                         </TableCell>
 
                         <TableCell>
-                          <Input
-                            value={r.carrier}
-                            onChange={(e) => updateAlloc(r.id, { carrier: e.target.value })}
-                            placeholder={r.ship_mode === "COURIER" ? "DHL/UPS/..." : ""}
-                            disabled={!r.include}
-                          />
+                          {r.ship_mode === "COURIER" ? (
+                            <CourierCarrierSelect
+                              value={r.courierCarrier}
+                              onChange={(value) => updateAlloc(r.id, { courierCarrier: value })}
+                              disabled={!r.include}
+                            />
+                          ) : (
+                            <Input
+                              value={r.carrier}
+                              onChange={(e) => updateAlloc(r.id, { carrier: e.target.value })}
+                              disabled={!r.include}
+                            />
+                          )}
                         </TableCell>
 
                         <TableCell>

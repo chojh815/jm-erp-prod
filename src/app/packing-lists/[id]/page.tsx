@@ -459,6 +459,7 @@ export default function PackingListDetailPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
   const [header, setHeader] = React.useState<PackingListHeader | null>(null);
+  const [courierTracking, setCourierTracking] = React.useState<string[]>([]);
   const [lines, setLines] = React.useState<PackingListLine[]>([]);
   const [invoiceLink, setInvoiceLink] = React.useState<ShipmentLinkInvoice | null>(
     null
@@ -496,6 +497,7 @@ export default function PackingListDetailPage() {
         throw new Error(json?.error || "Failed to load packing list.");
 
       const h: PackingListHeader = json.header;
+      setCourierTracking(Array.isArray(json.courier_tracking) ? json.courier_tracking : []);
 
       // ✅ 핵심 수정: 서버가 *_per_ctn 으로 주더라도 UI의 *_per_carton 에 채워 넣는다
       const ls: PackingListLine[] = (json.lines || []).map((r: any) =>
@@ -913,6 +915,17 @@ export default function PackingListDetailPage() {
       doc.text(cooTextLines.length ? cooTextLines : ["-"], marginX + padX, y + padY + lh * 2);
       y += cooH + 6;
 
+      if (courierTracking.length) {
+        autoTable(doc, {
+          startY: y,
+          margin: { left: marginX, right: marginX },
+          theme: "plain",
+          body: courierTracking.map((entry) => [entry]),
+          styles: { fontStyle: "bold", fontSize: 10, cellPadding: 2, overflow: "linebreak" },
+        });
+        y = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 4;
+      }
+
       const alive = lines.filter((l) => !l.is_deleted).map(recomputeLine);
       const groups = groupByPoForPdf(alive);
 
@@ -1099,7 +1112,7 @@ export default function PackingListDetailPage() {
     } finally {
       setExporting(false);
     }
-  }, [header, lines, totals, invoiceLink]);
+  }, [header, lines, totals, invoiceLink, courierTracking]);
 
   const handleExcel = React.useCallback(async () => {
     if (!header) return;
@@ -1206,7 +1219,17 @@ export default function PackingListDetailPage() {
         sheet.getCell(addr).fill = headerFill;
       }
 
-      const tableStart = 21;
+      for (const [index, entry] of courierTracking.entries()) {
+        const rowNo = 21 + index;
+        sheet.mergeCells(rowNo, 1, rowNo, 9);
+        const cell = sheet.getCell(rowNo, 1);
+        cell.value = entry;
+        cell.font = { bold: true };
+        cell.alignment = { vertical: "middle", wrapText: true };
+        sheet.getRow(rowNo).height = Math.max(18, Math.ceil(entry.length / 95) * 15);
+      }
+
+      const tableStart = courierTracking.length ? 22 + courierTracking.length : 21;
       const tableHeader = ["C/T No", "PO #", "Style #", "Description", "Cartons", "Qty/CTN", "NW/CTN", "GW/CTN", "CBM/CTN"];
       const headerRow = sheet.getRow(tableStart);
       headerRow.values = tableHeader;
@@ -1322,7 +1345,7 @@ export default function PackingListDetailPage() {
     } finally {
       setExporting(false);
     }
-  }, [header, lines, totals, invoiceLink]);
+  }, [header, lines, totals, invoiceLink, courierTracking]);
 
   // ✅ Auto PDF/Print when opened with ?print=1 OR ?autoPdf=1
   // - print=1   → generate + open print dialog
@@ -1544,6 +1567,12 @@ export default function PackingListDetailPage() {
                 />
               </div>
             </div>
+
+            {courierTracking.length > 0 && (
+              <div className="space-y-1 break-words text-sm font-bold">
+                {courierTracking.map((entry) => <div key={entry}>{entry}</div>)}
+              </div>
+            )}
 
             <Separator />
 

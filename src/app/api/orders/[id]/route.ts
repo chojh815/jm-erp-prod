@@ -1,4 +1,5 @@
 import { allocatedByPoLine } from "@/lib/shippingQuantityGuard";
+import { normalizeCourierCarrier } from "@/lib/courierCarrier";
 import { quantity, QuantityConflict } from "@/lib/shippingQuantityRules";
 // src/app/api/orders/[id]/route.ts
 import { NextResponse } from "next/server";
@@ -552,6 +553,10 @@ export async function PUT(
 
     for (const k of allow) {
       if (headerIn?.[k] !== undefined) patch[k] = headerIn[k];
+    }
+
+    if (headerIn.courier_carrier !== undefined) {
+      patch.courier_carrier = normalizeCourierCarrier(headerIn.courier_carrier) || null;
     }
 
     if (buyer_id) patch.buyer_id = buyer_id;

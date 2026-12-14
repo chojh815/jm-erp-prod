@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { COURIER_CARRIERS, getPoCourierCarrier } from "@/lib/courierCarrier";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
 
@@ -1570,7 +1571,7 @@ const fetchPoList = React.useCallback(
         }
 
         setShipMode(header.ship_mode || "SEA");
-        setCourierCarrier(header.courier_carrier || "FEDEX");
+        setCourierCarrier(getPoCourierCarrier(header));
         setDestination(header.destination || "");
         setOrderDate(header.order_date || "");
         setReqShipDate(header.requested_ship_date || "");
@@ -1742,6 +1743,8 @@ const mappedLines: POLine[] = apiLines.map((row: any) =>
         setPaymentTermName(draft.paymentTermName);
       if (typeof draft.shipMode === "string")
         setShipMode(draft.shipMode);
+      if (typeof draft.courierCarrier === "string")
+        setCourierCarrier(draft.courierCarrier);
       if (typeof draft.destination === "string")
         setDestination(draft.destination);
       if (typeof draft.orderDate === "string")
@@ -2183,6 +2186,7 @@ if (targetStatus === "CANCELLED" && hasAnyShipped) {
           : null,
       payment_term: paymentTermName || null,
       ship_mode: shipMode || null,
+      courier_carrier: shipMode === "COURIER" ? courierCarrier.trim() || null : null,
       destination: destination || null,
       cancel_date: cancelDateToSave,
       cancel_reason: (cancelReason || null),
@@ -3002,12 +3006,15 @@ const canCreateProforma =
       onValueChange={(v) => setCourierCarrier(v)}
     >
       <SelectTrigger className="h-9 text-sm">
-        <SelectValue />
+        <SelectValue placeholder="Select carrier" />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="FEDEX">FEDEX</SelectItem>
-        <SelectItem value="DHL">DHL</SelectItem>
-        <SelectItem value="UPS">UPS</SelectItem>
+        {COURIER_CARRIERS.map((carrier) => (
+          <SelectItem key={carrier} value={carrier}>{carrier}</SelectItem>
+        ))}
+        {courierCarrier && !COURIER_CARRIERS.some((carrier) => carrier === courierCarrier) && (
+          <SelectItem value={courierCarrier}>{courierCarrier}</SelectItem>
+        )}
       </SelectContent>
     </Select>
   </div>

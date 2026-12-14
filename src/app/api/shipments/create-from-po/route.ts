@@ -73,7 +73,9 @@ async function insertWithAutoDrop(table: string, rowOrRows: any, returning = "*"
     const hadCol = payload.some(
       (r: any) => r && typeof r === "object" && Object.prototype.hasOwnProperty.call(r, col)
     );
-    if (!hadCol) return { data: null, dropped, error };
+    if (!hadCol || (["carrier", "tracking_no"].includes(col) && payload.some((row: any) => safeStr(row?.[col])))) {
+      return { data: null, dropped, error };
+    }
 
     payload = payload.map((r: any) => {
       if (!r || typeof r !== "object") return r;
@@ -306,6 +308,11 @@ export async function POST(req: NextRequest) {
     }
 
     await assertShipmentCapacity(effectiveIncoming, poIds);
+
+    if (effectiveIncoming.some((row) => row.tracking_no)) {
+      const { error } = await supabaseAdmin.from("shipment_lines").select("carrier,tracking_no").limit(0);
+      if (error) return bad("Tracking number storage is unavailable: " + error.message, 500);
+    }
 
     const modeGroups = new Map<string, NormalizedIncomingLine[]>();
     for (const row of effectiveIncoming) {

@@ -341,6 +341,7 @@ export default function InvoiceDetailPage() {
   const [refreshing, setRefreshing] = React.useState(false);
 
   const [header, setHeader] = React.useState<InvoiceHeader | null>(null);
+  const [courierTracking, setCourierTracking] = React.useState<string[]>([]);
   const [lines, setLines] = React.useState<InvoiceLine[]>([]);
   const [savedLineSnapshot, setSavedLineSnapshot] = React.useState<Record<string, { material_content: string; hs_code: string }>>({});
 
@@ -717,6 +718,7 @@ export default function InvoiceDetailPage() {
           return null;
         }
 
+        setCourierTracking(Array.isArray(json?.courier_tracking) ? json.courier_tracking : []);
         return applyInvoiceState(h, rawLines);
       } catch (e: any) {
         console.error(e);
@@ -1074,6 +1076,17 @@ ${shipperAddress}` : `${shipperName}`,
 
       y += cooH + 6;
 
+      if (courierTracking.length) {
+        autoTable(doc, {
+          startY: y,
+          margin: { left: margin, right: margin },
+          theme: "plain",
+          body: courierTracking.map((entry) => [entry]),
+          styles: { fontStyle: "bold", fontSize: 10, cellPadding: 2, overflow: "linebreak" },
+        });
+        y = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 4;
+      }
+
       const showMatHs = shouldShowMaterialHS(header, lines);
 
       const headBase = ["PO No", "Style No", "Description"];
@@ -1210,7 +1223,7 @@ ${shipperAddress}` : `${shipperName}`,
     } finally {
       setExporting(false);
     }
-  }, [header, lines, recomputeTotal]);
+  }, [header, lines, recomputeTotal, courierTracking]);
 
   const handleExcel = React.useCallback(async (): Promise<void> => {
     if (!header) return;
@@ -1335,7 +1348,17 @@ ${shipperAddress}` : `${shipperName}`,
         cell.fill = headerFill;
       }
 
-      const tableStart = 21;
+      for (const [index, entry] of courierTracking.entries()) {
+        const rowNo = 21 + index;
+        sheet.mergeCells(rowNo, 1, rowNo, lastCol);
+        const cell = sheet.getCell(rowNo, 1);
+        cell.value = entry;
+        cell.font = { bold: true };
+        cell.alignment = { vertical: "middle", wrapText: true };
+        sheet.getRow(rowNo).height = Math.max(18, Math.ceil(entry.length / 95) * 15);
+      }
+
+      const tableStart = 21 + courierTracking.length + (courierTracking.length ? 1 : 0);
       const unitPriceDigits = unitPriceDigitsForLines(lines);
       const tableHeader = [
         "PO #",
@@ -1436,7 +1459,7 @@ ${shipperAddress}` : `${shipperName}`,
     } finally {
       setExporting(false);
     }
-  }, [header, lines, recomputeTotal]);
+  }, [header, lines, recomputeTotal, courierTracking]);
 
   React.useEffect(() => {
     if (!autoPdfRequested) return;
@@ -1625,6 +1648,12 @@ ${shipperAddress}` : `${shipperName}`,
                 />
               </div>
             </div>
+
+            {courierTracking.length > 0 && (
+              <div className="space-y-1 text-sm font-bold">
+                {courierTracking.map((entry) => <div key={entry}>{entry}</div>)}
+              </div>
+            )}
 
             <Separator />
 

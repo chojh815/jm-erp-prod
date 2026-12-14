@@ -3,6 +3,7 @@ import React from "react";
 import { NextRequest, NextResponse } from "next/server";
 import { renderToStream } from "@react-pdf/renderer";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { loadInvoiceCourierTracking } from "@/lib/invoiceCourierTracking";
 
 import CommercialInvoicePDF, {
   InvoiceHeaderPDF,
@@ -39,6 +40,7 @@ export async function GET(
       .select(
         `
         id,
+        shipment_id,
         invoice_no,
         buyer_name,
         bill_to,
@@ -70,6 +72,8 @@ export async function GET(
       .select(
         `
         line_no,
+        shipment_id,
+        is_deleted,
         po_no,
         style_no,
         description,
@@ -124,8 +128,9 @@ export async function GET(
       nw: safeNumber(l.nw),
     }));
 
+    const courierTracking = await loadInvoiceCourierTracking(header, linesRaw ?? []);
     const stream = await renderToStream(
-      <CommercialInvoicePDF header={headerPdf} lines={lines} />
+      <CommercialInvoicePDF header={headerPdf} lines={lines} courierTracking={courierTracking} />
     );
 
     return new NextResponse(stream as any, {

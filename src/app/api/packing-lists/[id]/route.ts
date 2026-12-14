@@ -1,4 +1,5 @@
-import { validatePackingSave } from "@/lib/shippingQuantityGuard";
+import { invoiceShipmentIds, validatePackingSave } from "@/lib/shippingQuantityGuard";
+import { loadShipmentCourierTracking } from "@/lib/shipmentCourierTracking";
 // src/app/api/packing-lists/[id]/route.ts
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -455,8 +456,10 @@ export async function GET(
     // packing_list_headers의 shipper/consignee/notify가 비어있으면
     // invoice_headers에서 "빈 값만" 채워서 내려줌 + DB backfill
     // ------------------------------------------------------------
+    let linkedInvoice: Awaited<ReturnType<typeof syncPackingHeaderInvoice>> = null;
     try {
       const inv = await syncPackingHeaderInvoice(plId, H);
+      linkedInvoice = inv;
 
       if (inv) {
         const patch: any = {};
@@ -548,11 +551,19 @@ export async function GET(
     const lines = rawLines.map(normalizeLine);
     const totals = computeTotals(lines);
 
+    const shipmentId = String(H.shipment_id ?? "");
+    const hasPackingShipment = isUuid(shipmentId);
+    const shipmentIds = hasPackingShipment ? [shipmentId] : linkedInvoice ? await invoiceShipmentIds(linkedInvoice) : [];
+    const courierTracking = shipmentIds.length === 1
+      ? await loadShipmentCourierTracking(shipmentIds, hasPackingShipment ? shLines : undefined)
+      : [];
+
     // ✅ resolved_by, resolved_pl_id를 같이 내려주면 프론트 디버깅이 쉬움
     return ok({
       header: H,
       lines,
       totals,
+      courier_tracking: courierTracking,
       resolved: { input_id: id, packing_list_id: plId, resolved_by: resolved.resolved_by },
     });
   } catch (e: any) {

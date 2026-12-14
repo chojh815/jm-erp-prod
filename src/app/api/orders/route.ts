@@ -1,4 +1,5 @@
 import { PUT as updateOrder } from "./[id]/route";
+import { normalizeCourierCarrier } from "@/lib/courierCarrier";
 import { quantity } from "@/lib/shippingQuantityRules";
 // src/app/api/orders/route.ts
 import { NextResponse } from "next/server";
@@ -455,6 +456,9 @@ const effectiveHeaderId = headerId ?? undefined;
       cancel_date: pickDate(headerIn, ["cancel_date", "cancelDate"]) ?? undefined,
 
       ship_mode: pickStr(headerIn, ["ship_mode", "shipMode", "shipmentMode"]) ?? undefined,
+      courier_carrier: headerIn.courier_carrier === undefined
+        ? undefined
+        : normalizeCourierCarrier(headerIn.courier_carrier) || null,
       incoterm: pickStr(headerIn, ["incoterm"]) ?? undefined,
       final_destination: pickStr(headerIn, ["final_destination", "finalDestination"]) ?? undefined,
       destination: pickStr(headerIn, ["destination"]) ?? undefined,

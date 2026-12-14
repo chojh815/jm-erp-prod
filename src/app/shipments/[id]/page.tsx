@@ -368,7 +368,7 @@ export default function ShipmentDetailPage() {
   const onOpenPackingListPdf = React.useCallback(() => {
     const id = linkedPackingList?.id ?? linkedPackingList?.packing_list_id ?? null;
     if (!id) return alert("Packing List id is missing.");
-    window.open(`/api/packing-lists/${id}/pdf`, "_blank");
+    window.open(`/packing-lists/${encodeURIComponent(id)}?autoPdf=1`, "_blank");
   }, [linkedPackingList]);
 
   const displayShipment = editMode ? draftShipment : shipment;
