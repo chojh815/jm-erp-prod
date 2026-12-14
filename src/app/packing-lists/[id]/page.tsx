@@ -309,6 +309,22 @@ function fmtCartonRange(from?: any, to?: any) {
   return `${fRaw}-${tRaw}`;
 }
 
+function sharedCartonLabel(line: PackingListLine, activeLines: PackingListLine[]): string | null {
+  if (n(line.cartons, 0) !== 0 || n(line.qty, 0) <= 0) return null;
+
+  const from = n(line.carton_no_from ?? line.carton_no_to, 0);
+  const to = n(line.carton_no_to ?? line.carton_no_from, 0);
+  if (from <= 0 || to < from) return null;
+
+  const hasCountedCarton = activeLines.some((other) => {
+    const otherFrom = n(other.carton_no_from ?? other.carton_no_to, 0);
+    const otherTo = n(other.carton_no_to ?? other.carton_no_from, 0);
+    return n(other.cartons, 0) > 0 && otherFrom > 0 && otherFrom <= from && otherTo >= to;
+  });
+
+  return hasCountedCarton ? `Shared (C/T ${fmtCartonRange(from, to)})` : null;
+}
+
 // Shipment 전체 기준 C/T 자동 연속.
 // 화면의 라인 순서를 기준으로 매번 다시 번호를 잡아 split LAST CTN도 자연스럽게 이어진다.
 function autoFillCartonNos(input: PackingListLine[]) {
@@ -969,7 +985,7 @@ export default function PackingListDetailPage() {
             s(l.po_no),
             s(l.style_no),
             cleanDesc,
-            fmt0(cartons),
+            sharedCartonLabel(l, alive) ?? fmt0(cartons),
             fmt0(qtyPerCtn),
             fmt1(nwc),
             fmt1(gwc),
@@ -1260,7 +1276,7 @@ export default function PackingListDetailPage() {
             s(l.po_no),
             s(l.style_no),
             cleanDesc,
-            n(l.cartons, 0),
+            sharedCartonLabel(l, alive) ?? n(l.cartons, 0),
             qtyPerCtn,
             n(l.nw_per_carton, 0),
             n(l.gw_per_carton, 0),
