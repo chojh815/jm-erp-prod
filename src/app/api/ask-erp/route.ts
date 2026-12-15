@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ApiIdentityError, getApiIdentity } from "@/lib/apiIdentity";
 import { availableModes, interpretPO, poCandidates, validPO } from "./provider";
 import { tracePO } from "./trace";
+import { lookupStyleHistory } from "./style-history";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,11 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => null);
     const question = typeof body?.question === "string" ? body.question.normalize("NFKC").trim() : "";
     if (!question || question.length > 200) return json({ error: "invalidQuestion" }, 400);
+    if (body?.mode === "style") {
+      if (question.length > 100) return json({ error: "invalidStyle" }, 400);
+      return json({ style: question, orders: await lookupStyleHistory(question) });
+    }
+
     const modes = availableModes(req);
     const requested = body?.mode;
     const mode = modes.find(value => value === requested) ?? "direct";
