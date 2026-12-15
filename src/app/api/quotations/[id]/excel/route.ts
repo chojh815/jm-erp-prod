@@ -49,8 +49,9 @@ export async function GET(
       { width: 15 },
     ];
     sheet.mergeCells("A1:F1");
-    sheet.getCell("A1").value = "QUOTATION";
-    sheet.getCell("A1").font = { bold: true, size: 18 };
+    const draft = d.status === "DRAFT";
+    sheet.getCell("A1").value = draft ? "QUOTATION — DRAFT" : "QUOTATION";
+    sheet.getCell("A1").font = { bold: true, size: 18, ...(draft ? { color: { argb: "FFB91C1C" } } : {}) };
     sheet.addRow([
       "Quotation",
       d.quotation_no,
@@ -146,6 +147,7 @@ export async function GET(
           String(d.quotation_no).replace(/[^A-Za-z0-9_-]/g, "_") +
           "_Rev" +
           d.version_no +
+          (draft ? "_DRAFT" : "") +
           '.xlsx"',
         "Cache-Control": "no-store",
       },

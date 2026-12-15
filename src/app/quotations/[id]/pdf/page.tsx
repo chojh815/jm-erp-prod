@@ -23,7 +23,9 @@ export default async function QuotationPdf({
       <main className="mx-auto max-w-5xl space-y-4 p-8 text-sm">
         <div className="flex justify-between">
           <div>
-            <h1 className="text-2xl font-semibold">QUOTATION</h1>
+            <h1 className="text-2xl font-semibold">
+              QUOTATION {d.status === "DRAFT" && <span className="ml-2 font-bold text-red-700">— DRAFT</span>}
+            </h1>
             <p>
               {d.quotation_no} · v{d.version_no} · {d.status}
             </p>

@@ -2,6 +2,7 @@
 import React from "react";
 import QuotationPurgeDialog from "./QuotationPurgeDialog";
 import { useRouter } from "next/navigation";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import { DEFAULT_QUOTE_POLICY, packCost, quotePrice, sharedCostWarnings } from "@/lib/quotePricing";
 import { CostEvidence, PriceIndicator, compareQuotes, quoteRequest } from "./QuotePhaseOne";
@@ -68,6 +69,8 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
   const [settings, setSettings] = React.useState(DEFAULT_QUOTE_POLICY);
   const [dispatchDate, setDispatchDate] = React.useState(today);
   const [dispatchMethod, setDispatchMethod] = React.useState("");
+  const [draftOutput, setDraftOutput] = React.useState<"pdf" | "excel" | null>(null);
+  const dispatchFields = React.useRef<HTMLSelectElement>(null);
   const [compare, setCompare] = React.useState<{ version: number; document: QuoteDocument } | null>(null);
   const [history, setHistory] = React.useState<Record<string, any[]>>({});
   const [costTarget, setCostTarget] = React.useState("");
@@ -138,6 +141,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       setDirty(false);
       setAck(false);
       setCompare(null);
+      setDraftOutput(null);
       setHistory({});
       setCurrencyConfirm(false);
       setPricingRefresh(false);
@@ -416,10 +420,14 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       setBusy(false);
     }
   }
-  function output(kind: "pdf" | "excel") {
+  function output(kind: "pdf" | "excel", allowDraft = false) {
     try {
       assertQuoteReady(doc);
       if (dirty) throw new Error("저장 후 출력해 주세요.");
+      if (data?.version.status === "DRAFT" && !allowDraft) {
+        setDraftOutput(kind);
+        return;
+      }
       window.open(
         (kind === "pdf" ? "/quotations/" : "/api/quotations/") +
           id +
@@ -490,6 +498,35 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           {message}
         </p>
       )}
+      <Dialog open={draftOutput !== null} onOpenChange={(open) => { if (!open) setDraftOutput(null); }}>
+        <DialogContent onCloseAutoFocus={(event) => {
+          if (dispatchFields.current?.dataset.focusAfterPrompt === "true") {
+            event.preventDefault();
+            delete dispatchFields.current.dataset.focusAfterPrompt;
+            dispatchFields.current.focus();
+          }
+        }}>
+          <DialogHeader>
+            <DialogTitle>이 Rev를 발송 처리하시겠습니까?</DialogTitle>
+            <DialogDescription>
+              미발송 출력물에는 DRAFT가 표시됩니다. 바이어에게 보낸 견적은 발송 처리해야 마지막 오퍼가 이력에 기록됩니다.
+              {!editable && " 발송 처리는 견적 편집 권한이 있는 담당자가 할 수 있습니다."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button type="button" className="rounded border px-3 py-2 text-sm" onClick={() => {
+              if (draftOutput) output(draftOutput, true);
+              setDraftOutput(null);
+            }}>DRAFT로 출력</button>
+            {editable && (
+              <button type="button" className="rounded bg-blue-600 px-3 py-2 text-sm text-white" onClick={() => {
+                if (dispatchFields.current) dispatchFields.current.dataset.focusAfterPrompt = "true";
+                setDraftOutput(null);
+              }}>발송 처리로 이동</button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {id && data && (
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -1053,7 +1090,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
             <input className={cls} type="date" value={dispatchDate} onChange={(e) => setDispatchDate(e.target.value)} />
           </label>
           <label className="text-sm">발송 방법
-            <select className={cls} value={dispatchMethod} onChange={(e) => setDispatchMethod(e.target.value)}>
+            <select ref={dispatchFields} className={cls} value={dispatchMethod} onChange={(e) => setDispatchMethod(e.target.value)}>
               <option value="">선택</option><option value="EMAIL">메일</option><option value="WECHAT">WeChat</option>
             </select>
           </label>

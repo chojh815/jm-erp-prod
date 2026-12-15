@@ -795,3 +795,21 @@ test("commercial outputs omit cost evidence and only the explicit dispatch actio
   assert.equal(rpcs[0].name, "quotation_write_current");
   assert.deepEqual(rpcs[0].args.p_file, { date: "2026-12-16", method: "WECHAT" });
 });
+
+test("draft outputs are visibly marked without changing the version, and sent outputs lose the draft label", async () => {
+  fixture();
+  const ExcelJS = require("exceljs");
+  for (const status of ["DRAFT", "SENT"]) {
+    tables.quotation_versions[0].status = status;
+    const input = new Request("http://test?version_id=" + V);
+    const response = await excel.GET(input, ctx);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
+    const heading = workbook.getWorksheet("Quotation").getCell("A1").value;
+    const html = renderToStaticMarkup(await pdf.default({ params: { id: Q }, searchParams: { version_id: V } }));
+    assert.equal(heading, status === "DRAFT" ? "QUOTATION — DRAFT" : "QUOTATION");
+    assert.equal(response.headers.get("content-disposition").includes("_DRAFT.xlsx"), status === "DRAFT");
+    assert.equal(html.includes("— DRAFT"), status === "DRAFT");
+  }
+  assert.equal(rpcs.length, 0);
+});
