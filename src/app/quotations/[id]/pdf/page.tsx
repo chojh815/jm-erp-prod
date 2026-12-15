@@ -1,6 +1,7 @@
 import React from "react";
 import { quoteActor, readQuote } from "@/lib/generalQuoteServer";
 import { commercialQuote } from "@/lib/generalQuoteRules";
+import { quotationAttachmentImageUrl, quotationLinePhoto } from "@/lib/quotationPhotos";
 import PrintButton from "@/app/red/quotation-versions/[versionId]/pdf/PrintButton";
 export const dynamic = "force-dynamic";
 export default async function QuotationPdf({
@@ -60,7 +61,11 @@ export default async function QuotationPdf({
             </tr>
           </thead>
           <tbody>
-            {d.lines.map((l, i) => (
+            {d.lines.map((l, i) => {
+              const photo = quotationLinePhoto(s.document.lines[i], s.files);
+              const photoUrl = photo?.url || (photo?.file
+                ? quotationAttachmentImageUrl(params.id, s.version.id, photo.file.id) : "");
+              return (
               <React.Fragment key={i}>
                 <tr>
                   <td className="border p-2">
@@ -69,28 +74,7 @@ export default async function QuotationPdf({
                     <div>{l.description}</div>
                     {l.spec && <div>{l.spec}</div>}
                     <div>{l.remarks}</div>
-                    {l.image_url ? <img alt={l.style_no} className="mt-2 max-h-24 max-w-32 object-contain" src={l.image_url} /> : s.files
-                      .filter(
-                        (f: any) =>
-                          f.quotation_line_id === s.document.lines[i].id &&
-                          /\.(png|jpe?g|webp)$/i.test(f.file_name),
-                      )
-                      .slice(0, 1)
-                      .map((f: any) => (
-                        <img
-                          key={f.id}
-                          alt={l.style_no}
-                          className="mt-2 max-h-24 max-w-32 object-contain"
-                          src={
-                            "/api/quotations/" +
-                            params.id +
-                            "/files?version_id=" +
-                            s.version.id +
-                            "&file_id=" +
-                            f.id
-                          }
-                        />
-                      ))}
+                    {photoUrl && <img alt={l.style_no} className="mt-2 max-h-24 max-w-32 object-contain" src={photoUrl} />}
                   </td>
                   <td className="border p-2">
                     {l.qty} {l.unit}
@@ -112,7 +96,8 @@ export default async function QuotationPdf({
                   </tr>
                 ))}
               </React.Fragment>
-            ))}
+              );
+            })}
           </tbody>
         </table>
         <p className="text-right font-semibold">

@@ -100,6 +100,13 @@ const db = {
   },
   storage: {
     from: (bucket) => ({
+      download: async (filePath) => {
+        storageCalls.push({ type: "download", bucket, path: filePath });
+        return {
+          data: new Blob([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGeYAAAAASUVORK5CYII=", "base64")]),
+          error: null,
+        };
+      },
       createSignedUploadUrl: async (p, opts) => {
         storageCalls.push({ type: "upload", bucket, path: p, opts });
         return { data: { token: "test-token" }, error: null };
@@ -812,4 +819,41 @@ test("draft outputs are visibly marked without changing the version, and sent ou
     assert.equal(html.includes("— DRAFT"), status === "DRAFT");
   }
   assert.equal(rpcs.length, 0);
+});
+
+test("registered style photos are saved independently of the cost source and follow the selected style", async () => {
+  fixture();
+  const first = "https://example.invalid/first.png";
+  const second = "https://example.invalid/second.png";
+  tables.product_development_headers = [
+    { style_no: "C1", image_urls: [first], is_deleted: false },
+    { style_no: "C2", image_urls: [second], is_deleted: false },
+  ];
+  const draft = document();
+  draft.lines[0].costing_id = null;
+  draft.lines[0].cost = { source: "direct", currency: "CNY", unit: 4.53, packaging: "unknown" };
+  const saved = await server.prepareQuote(draft);
+  assert.equal(saved.lines[0].image_url, first);
+  draft.lines[0].style_no = "C2";
+  const changed = await server.prepareQuote(draft, saved);
+  assert.equal(changed.lines[0].image_url, second);
+  assert.equal(changed.lines[0].cost.unit, 4.53);
+});
+
+test("a line photo upload appears in PDF and is embedded in Excel", async () => {
+  fixture();
+  tables.quotation_line_attachments = [{
+    id: C, quotation_id: Q, version_id: V, quotation_line_id: L,
+    file_name: "product.png", file_path: "q/v/product.png", bucket_name: "quotation-version-files",
+    file_size: 68, is_deleted: false,
+  }];
+  const input = new Request("http://test?version_id=" + V);
+  const response = await excel.GET(input, ctx);
+  const workbook = new (require("exceljs").Workbook)();
+  await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
+  assert.equal(workbook.getWorksheet("Quotation").getImages().length, 1);
+  assert.equal(storageCalls.find((s) => s.type === "download").path, "q/v/product.png");
+  const html = renderToStaticMarkup(await pdf.default({ params: { id: Q }, searchParams: { version_id: V } }));
+  assert.match(html, /files\?version_id=/);
+  assert.match(html, /alt="C1"/);
 });

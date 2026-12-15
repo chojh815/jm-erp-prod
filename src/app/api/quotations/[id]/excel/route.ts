@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
-import { quoteActor, quoteFailure, readQuote } from "@/lib/generalQuoteServer";
+import { db, quoteActor, quoteFailure, readQuote } from "@/lib/generalQuoteServer";
 import { commercialQuote } from "@/lib/generalQuoteRules";
+import { quotationLinePhoto, type QuotePhotoAttachment } from "@/lib/quotationPhotos";
 export const dynamic = "force-dynamic";
 async function workbookImage(value: string) {
   if (!value || !process.env.NEXT_PUBLIC_SUPABASE_URL) return null;
@@ -17,6 +18,19 @@ async function workbookImage(value: string) {
     const bytes = await response.arrayBuffer();
     if (bytes.byteLength > 2_000_000) return null;
     return { base64: Buffer.from(bytes).toString("base64"), extension } as const;
+  } catch {
+    return null;
+  }
+}
+
+async function workbookAttachment(file: QuotePhotoAttachment) {
+  const extension = /\.png$/i.test(file.file_name) ? "png"
+    : /\.jpe?g$/i.test(file.file_name) ? "jpeg" : null;
+  if (!extension || Number(file.file_size) > 10_485_760) return null;
+  try {
+    const result = await db.storage.from(file.bucket_name).download(file.file_path);
+    if (result.error || !result.data || result.data.size > 10_485_760) return null;
+    return { base64: Buffer.from(await result.data.arrayBuffer()).toString("base64"), extension } as const;
   } catch {
     return null;
   }
@@ -86,11 +100,21 @@ export async function GET(
       pattern: "solid",
       fgColor: { argb: "FF203B5C" },
     };
-    const images = new Map<string, Awaited<ReturnType<typeof workbookImage>>>();
-    const urls = [...new Set(d.lines.map((line) => line.image_url).filter(Boolean))];
-    for (let offset = 0; offset < urls.length; offset += 12)
-      await Promise.all(urls.slice(offset, offset + 12).map(async (url) => { images.set(url, await workbookImage(url)); }));
-    for (const l of d.lines) {
+    const photos = s.document.lines.map((line) => quotationLinePhoto(line, s.files));
+    const downloads = new Map<string, ReturnType<typeof workbookImage>>();
+    function resolvePhoto(photo: (typeof photos)[number]) {
+      if (!photo) return null;
+      const key = photo.file?.id ?? photo.url;
+      if (!key) return null;
+      const existing = downloads.get(key);
+      if (existing) return existing;
+      const request = photo.file ? workbookAttachment(photo.file) : workbookImage(key);
+      downloads.set(key, request);
+      return request;
+    }
+    for (let offset = 0; offset < photos.length; offset += 12)
+      await Promise.all(photos.slice(offset, offset + 12).map(resolvePhoto));
+    for (const [index, l] of d.lines.entries()) {
       const row = sheet.addRow([
         l.style_no,
         [l.buyer_item_no, l.description, l.spec].filter(Boolean).join("\n"),
@@ -102,7 +126,7 @@ export async function GET(
       row.getCell(5).numFmt = "0.###############";
       row.getCell(6).numFmt = "0.00";
       row.getCell(2).alignment = { wrapText: true, vertical: "top" };
-      const image = images.get(l.image_url);
+      const image = await resolvePhoto(photos[index]);
       if (image) {
         row.height = 58;
         sheet.addImage(w.addImage(image), { tl: { col: 6.08, row: row.number - 0.95 }, ext: { width: 82, height: 68 } });
