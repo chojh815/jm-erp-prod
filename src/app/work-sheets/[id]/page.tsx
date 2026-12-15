@@ -2465,26 +2465,24 @@ export default function WorkSheetDetailPage() {
                 ) : (
                   <>
                     <div className="space-y-1">
-                      <Label>Planned Materials FX ({activeLine.material_currency ?? "CNY"} per 1 USD)</Label>
+                      <Label htmlFor="inhouse-planned-material-fx">
+                        Planned Materials FX ({activeLine.material_currency ?? "CNY"} per 1 USD)
+                      </Label>
                       <Input
+                        id="inhouse-planned-material-fx"
+                        type="number"
                         inputMode="decimal"
+                        min="0"
+                        step="any"
                         placeholder="7.20"
-                        value={activeLine?.id ? (vendorFxInputByLineId[activeLine.id] ?? "") : ""}
+                        value={activeLine.planned_material_fx_rate ?? activeLine.fx_rate ?? ""}
                         onChange={(e) => {
-                          if (!activeLine?.id) return;
-                          const raw0 = e.target.value;
-                          const raw = normalizeDec2Input(raw0);
-                          if (raw !== "" && !DEC2_RE.test(raw)) return;
-                          const lineId = activeLine.id;
-                          setVendorFxInputByLineId((prev) => ({ ...prev, [lineId]: raw }));
-                          const n = parseDec2ToNumber(raw);
-                          setLines((prev) =>
-                            (prev || []).map((ln) =>
-                              ln.id !== lineId
-                                ? ln
-                                : ({ ...(ln as any), fx_rate: n, fx_mode: "MANUAL", fx_as_of: n ? new Date().toISOString().slice(0, 10) : (ln as any).fx_as_of ?? null } as any)
-                            )
-                          );
+                          const rate = costNumber(e.target.value);
+                          if (rate && rate > 0) {
+                            updateLine(activeLine.id, { planned_material_fx_rate: rate });
+                          } else {
+                            updateLine(activeLine.id, { planned_material_fx_rate: null, fx_rate: null });
+                          }
                         }}
                       />
                       <div className="text-[11px] text-muted-foreground">IN_HOUSE KPI의 USD 환산용입니다. 예: 1 USD = 7.20 CNY</div>
