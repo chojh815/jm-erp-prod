@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { assertApiPermission } from "@/lib/api-guard";
 
 function errorResponse(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -23,11 +24,11 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json().catch(() => null);
-    if (!body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       return errorResponse("Invalid JSON payload.", 400);
     }
 
-    const header = body.header as {
+    let header = body.header as {
       po_no?: string;
       buyer_id?: string;
       buyer_name?: string;
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
       origin_code?: string;
     };
 
-    const lines = (body.lines || []) as Array<{
+    let lines = (body.lines || []) as Array<{
       buyerStyleNo?: string | null;
       jmStyleNo?: string | null;
       description?: string | null;
@@ -60,6 +61,51 @@ export async function POST(req: NextRequest) {
       created_by_email?: string | null;
     };
 
+    let poHeader: any = null;
+    if ("poHeaderId" in body) {
+      const guard = await assertApiPermission("po.view");
+      if (guard) return guard;
+
+      const poId = safe(body.poHeaderId);
+      const poNo = safe(body.poNo);
+      if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(poId) || !poNo) {
+        return errorResponse("Save the PO before creating a proforma invoice.", 400);
+      }
+
+      const { data, error } = await supabase
+        .from("po_headers")
+        .select("*, po_lines(*)")
+        .eq("id", poId)
+        .eq("po_no", poNo)
+        .eq("is_deleted", false)
+        .eq("po_lines.is_deleted", false)
+        .order("line_no", { referencedTable: "po_lines", ascending: true })
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) {
+        return errorResponse("Saved PO not found. Save or reload the PO before creating a proforma invoice.", 404);
+      }
+
+      poHeader = data;
+      header = data;
+      const savedLines: Record<string, any>[] = data.po_lines ?? [];
+      lines = savedLines.map((line) => ({
+        buyerStyleNo: line.buyer_style_no,
+        jmStyleNo: line.jm_style_no,
+        description: line.description,
+        color: line.color,
+        size: line.size,
+        hsCode: line.hs_code,
+        qty: line.qty,
+        uom: line.uom,
+        unitPrice: line.unit_price,
+        currency: line.currency,
+        amount: line.amount,
+        upcCode: line.upc,
+      }));
+    }
+
     if (!header?.buyer_id) {
       return errorResponse("buyer_id is required.", 400);
     }
@@ -70,8 +116,7 @@ export async function POST(req: NextRequest) {
       return errorResponse("At least one line is required.", 400);
     }
 
-    let poHeader: any = null;
-    if (header.po_no) {
+    if (!poHeader && header.po_no) {
       const { data, error } = await supabase
         .from("po_headers")
         .select("*")

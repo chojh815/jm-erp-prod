@@ -2319,62 +2319,13 @@ const res = await fetch(saveUrl, {
   const [creatingPI, setCreatingPI] = React.useState(false);
 
   const handleCreateProforma = async () => {
-    // NOTE: Do NOT block PI creation purely on client-side permission flags.
-    // Server API will enforce permission; client flags can lag/mismatch for manager/staff.
+    if (saving || creatingPI) return;
 
-if (!buyerId) {
-      alert("Please select a buyer before creating a proforma invoice.");
+    const savedPoId = poHeaderId || loadedHeaderIdRef.current;
+    if (!savedPoId || !poNo.trim()) {
+      alert("Please save the PO before creating a proforma invoice.");
       return;
     }
-    if (!currency) {
-      alert("Currency is required to create a proforma invoice.");
-      return;
-    }
-    if (!lines.length || lines.every((l) => !l.qty || !l.amount)) {
-      alert("Please enter at least one valid line (qty and amount).");
-      return;
-    }
-    if (!poNo) {
-      alert(
-        "Please save the PO first so that PO No. is assigned before creating a proforma invoice."
-      );
-      return;
-    }
-    const nowIso = new Date().toISOString();
-    const audit = {
-      created_by: currentUserId,
-      created_by_email: currentUserEmail,
-      created_at: nowIso,
-    };
-
-    const payload = {
-      header: {
-        po_no: poNo || undefined,
-        buyer_id: buyerId,
-        buyer_name: currentBuyer?.name,
-        currency,
-        payment_term: paymentTermName || undefined,
-        ship_mode: shipMode || undefined,
-        destination: destination || undefined,
-        incoterm: incoterm || undefined,
-      },
-      lines: (lines || []).map((l) => ({
-        buyerStyleNo: l.buyerStyleNo || null,
-        jmStyleNo: l.jmStyleNo || null,
-        description: l.description || null,
-        color: l.color || null,
-        size: l.size || null,
-        plating_color: l.plating_color || null,
-        hsCode: l.hsCode || null,
-        qty: l.qty || 0,
-        uom: l.uom || null,
-        unitPrice: l.unitPrice || 0,
-        currency: l.currency || currency,
-        amount: l.amount || 0,
-        upcCode: l.upc || null,
-      })),
-      audit,
-    };
 
     try {
       setCreatingPI(true);
@@ -2382,7 +2333,14 @@ if (!buyerId) {
       const res = await fetch("/api/proforma/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          poHeaderId: savedPoId,
+          poNo: poNo.trim(),
+          audit: {
+            created_by: currentUserId,
+            created_by_email: currentUserEmail,
+          },
+        }),
       });
 
       const data = await res.json();
@@ -2391,12 +2349,7 @@ if (!buyerId) {
         return;
       }
 
-      // Option A: 상태만 CONFIRMED로 변경 (Lock 없음)
-      await onSavePO("CONFIRMED", { silent: true });
-
-      alert(
-        `Proforma Invoice created: ${data.invoice_no}\nPO status updated to CONFIRMED.`
-      );
+      alert(`Proforma Invoice created: ${data.invoice_no}`);
     } catch (err) {
       console.error("Error creating proforma invoice:", err);
       alert("Unexpected error while creating proforma invoice.");
@@ -3957,7 +3910,7 @@ const canCreateProforma =
                           title={!canCreateProforma ? "Permission will be verified by server." : ""}
                           onClick={handleCreateProforma}
                           // NOTE: permission is enforced inside handleCreateProforma()
-                          disabled={creatingPI || !poNo}
+                          disabled={creatingPI || saving || !(poHeaderId || loadedHeaderIdRef.current) || !poNo.trim()}
                         >
                           {creatingPI
                             ? "Creating Proforma..."
