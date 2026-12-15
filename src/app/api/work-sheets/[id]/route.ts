@@ -795,6 +795,17 @@ async function loadAll(workSheetId: string) {
     if (!poErr) po = poH ?? null;
   }
 
+  if (po) {
+    let plannedFx = po.planned_fx;
+    if (!plannedFx) {
+      const { data: fx, error: fxError } = await supabaseAdmin
+        .rpc("resolve_planned_po_fx", { p_order_date: po.order_date ?? null });
+      if (fxError) throw fxError;
+      plannedFx = fx;
+    }
+    for (const line of safeLines) line.po_planned_fx = plannedFx;
+  }
+
   return { header, lines: safeLines, materialsByLineId, po };
 }
 

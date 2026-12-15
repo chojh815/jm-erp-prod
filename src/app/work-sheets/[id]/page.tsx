@@ -1,5 +1,6 @@
 "use client";
 
+import { plannedFxLabel, plannedFxRate } from "@/lib/plannedFx";
 import { calculateWorkSheetCosts, costNumber, costToUsd, extractQtyFromNote, extractUnitCostFromNote, marginForUnit, storedWorkSheetCosts, type WorkSheetCostLine } from "@/lib/workSheetCosts";
 
 import * as React from "react";
@@ -787,7 +788,7 @@ export default function WorkSheetDetailPage() {
     const costs = calculateWorkSheetCosts(line, draftMaterials(line.id));
     const savedCosts = storedWorkSheetCosts(line, line.qty);
     const showSavedCosts = !isDirty && line.cost_basis_version === 1;
-    const planned = showSavedCosts ? savedCosts.plannedUsd : costs.planned.usd;
+    const planned = showSavedCosts && !line.po_planned_fx ? savedCosts.plannedUsd : costs.planned.usd;
     const actual = line.actual_cost_confirmed || showSavedCosts ? savedCosts.actualUsd : costs.actual.usd;
     const currency = String(po?.currency ?? header?.currency ?? "").toUpperCase();
     const sale = costNumber((line as any).unit_price ?? (line as any).po_unit_price);
@@ -810,7 +811,8 @@ export default function WorkSheetDetailPage() {
       { title: "Unit Cost Variance", value: showUSD(variance),
         detail: variance !== null && planned !== null && planned > 0 ? (variance / planned * 100).toFixed(2) + "% vs. plan" : null },
       { title: "Actual Gross Margin", value: marginText(realized),
-        detail: "Planned " + marginText(expected) + " · Selling price " + showUSD(salesUsd) },
+        detail: "Selling price " + showUSD(salesUsd) },
+      { title: "Expected Margin", value: marginText(expected), detail: null },
     ];
     return (
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -2068,6 +2070,14 @@ export default function WorkSheetDetailPage() {
               </CardHeader>
               <CardContent className="space-y-3">
                 {renderMarginSummary(activeLine)}
+                 {activeLine.po_planned_fx && (
+                   <p className="text-sm text-muted-foreground">
+                     {po?.planned_fx ? "PO planned FX" : "Order-month FX preview"} · {plannedFxLabel(activeLine.po_planned_fx, activeLine.material_currency ?? "CNY")}
+                     {resolvedProductionMode === "OUTSOURCED" && activeLine.vendor_currency && activeLine.vendor_currency !== (activeLine.material_currency ?? "CNY")
+                       ? " · Vendor: " + plannedFxLabel(activeLine.po_planned_fx, activeLine.vendor_currency)
+                       : ""}
+                   </p>
+                 )}
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   {(resolvedProductionMode === "IN_HOUSE" || resolveOutsourcingType(activeLine) === "PROCESSING") && (
                     <div className="space-y-1">
@@ -2283,12 +2293,11 @@ export default function WorkSheetDetailPage() {
                     <Input
                       inputMode="decimal"
                       disabled={activeLine.vendor_currency === "USD"}
+                      readOnly={!!activeLine.po_planned_fx}
                       placeholder={activeLine.vendor_currency === "USD" ? "1" : undefined}
-                      value={
-                        activeLine?.id
-                          ? vendorFxInputByLineId[activeLine.id] ?? ""
-                          : ""
-                      }
+                      value={activeLine.po_planned_fx
+                        ? plannedFxRate(activeLine.po_planned_fx, activeLine.vendor_currency) ?? ""
+                        : vendorFxInputByLineId[activeLine.id] ?? ""}
                       onChange={(e) => {
                         if (!activeLine?.id) return;
                         const raw0 = e.target.value;
@@ -2475,7 +2484,10 @@ export default function WorkSheetDetailPage() {
                         min="0"
                         step="any"
                         placeholder="7.20"
-                        value={activeLine.planned_material_fx_rate ?? activeLine.fx_rate ?? ""}
+                        readOnly={!!activeLine.po_planned_fx}
+                        value={activeLine.po_planned_fx
+                          ? plannedFxRate(activeLine.po_planned_fx, activeLine.material_currency ?? "CNY") ?? ""
+                          : activeLine.planned_material_fx_rate ?? activeLine.fx_rate ?? ""}
                         onChange={(e) => {
                           const rate = costNumber(e.target.value);
                           if (rate && rate > 0) {

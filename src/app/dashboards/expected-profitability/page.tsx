@@ -1,5 +1,6 @@
 "use client";
 
+import { plannedFxLabel, type PlannedFx } from "@/lib/plannedFx";
 import * as React from "react";
 import AppShell from "@/components/layout/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +29,7 @@ function fmtQty(v: any) {
 }
 
 function fmtPct(v: any) {
+  if (v == null) return "-";
   const n = Number(v);
   if (!Number.isFinite(n)) return "-";
   return `${(n * 100).toFixed(2)}%`;
@@ -48,6 +50,9 @@ function marginTone(v: any) {
 
 type Row = {
   po_line_id: string;
+  po_header_id?: string;
+  po_fx_locked?: boolean;
+  source_fx_label?: string;
   po_no: string | null;
   buyer_id?: string | null;
   buyer_name: string | null;
@@ -97,7 +102,12 @@ export default function ExpectedProfitabilityPage() {
   const [marginMax, setMarginMax] = React.useState("");
   const [missingOnly, setMissingOnly] = React.useState(false);
   const [cnyPerUsd, setCnyPerUsd] = React.useState("6.8");
-  const [fxMonth, setFxMonth] = React.useState(() => new Date().toISOString().slice(0, 7));
+  const [fxMonth, setFxMonth] = React.useState(() =>
+    new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit" }).format(new Date()));
+  const [vndPerUsd, setVndPerUsd] = React.useState("");
+  const [monthlyFx, setMonthlyFx] = React.useState<PlannedFx | null>(null);
+  const [canManageFx, setCanManageFx] = React.useState(false);
+  const [fxOverride, setFxOverride] = React.useState<{ row: Row; currency: string; rate: string; reason: string } | null>(null);
   const [savingFx, setSavingFx] = React.useState(false);
 
   const [editing, setEditing] = React.useState<Row | null>(null);
@@ -117,12 +127,6 @@ export default function ExpectedProfitabilityPage() {
       if (marginMin.trim()) sp.set("margin_min", marginMin.trim());
       if (marginMax.trim()) sp.set("margin_max", marginMax.trim());
       if (missingOnly) sp.set("missing_only", "true");
-      const parsedCnyPerUsd = Number(cnyPerUsd);
-      if (!Number.isFinite(parsedCnyPerUsd) || parsedCnyPerUsd <= 0) {
-        throw new Error("CNY per USD must be greater than 0");
-      }
-      sp.set("cny_per_usd", String(parsedCnyPerUsd));
-
       const res = await fetch(`/api/dashboards/expected-profitability?${sp.toString()}`, {
         cache: "no-store",
       });
@@ -136,7 +140,7 @@ export default function ExpectedProfitabilityPage() {
     } finally {
       setLoading(false);
     }
-  }, [q, buyerId, start, end, marginMin, marginMax, missingOnly, cnyPerUsd]);
+  }, [q, buyerId, start, end, marginMin, marginMax, missingOnly]);
 
   React.useEffect(() => {
     void load();
@@ -150,6 +154,9 @@ export default function ExpectedProfitabilityPage() {
         const json = await res.json().catch(() => ({}));
         if (active && res.ok && json?.success && Number(json.cny_per_usd) > 0) {
           setCnyPerUsd(String(json.cny_per_usd));
+          setVndPerUsd(json.vnd_per_usd == null ? "" : String(json.vnd_per_usd));
+          setMonthlyFx(json.basis ?? null);
+          setCanManageFx(!!json.can_manage);
         }
       } catch {
         // Keep the editable fallback rate when the migration is not deployed yet.
@@ -169,14 +176,39 @@ export default function ExpectedProfitabilityPage() {
       const res = await fetch("/api/dashboards/expected-profitability/fx-rate", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ effective_month: fxMonth, cny_per_usd: rate }),
+        body: JSON.stringify({ effective_month: fxMonth, cny_per_usd: rate, vnd_per_usd: vndPerUsd.trim() || null }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.success) throw new Error(json?.error || "Failed to save FX rate");
-      toast.success(`Monthly FX saved: 1 USD = ${rate} CNY`);
+      setMonthlyFx({
+        CNY: { rate, month: fxMonth, source: "monthly" },
+        VND: vndPerUsd.trim() ? { rate: Number(vndPerUsd), month: fxMonth, source: "monthly" } : monthlyFx?.VND,
+      });
+      toast.success("Monthly FX saved.");
       await load();
     } catch (e: any) {
       toast.error("FX save failed", { description: e?.message ?? "Server error" });
+    } finally {
+      setSavingFx(false);
+    }
+  }
+
+  async function savePoFx() {
+    if (!fxOverride?.row.po_header_id) return;
+    const { row, currency, rate, reason } = fxOverride;
+    setSavingFx(true);
+    try {
+      const response = await fetch("/api/dashboards/expected-profitability/fx-rate", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ po_header_id: row.po_header_id, currency, rate, reason }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.error || "Failed to save PO FX");
+      setFxOverride(null);
+      toast.success("PO planned FX updated.");
+      await load();
+    } catch (error: any) {
+      toast.error("FX save failed", { description: error.message });
     } finally {
       setSavingFx(false);
     }
@@ -239,6 +271,7 @@ export default function ExpectedProfitabilityPage() {
   function plannedCostSource(row: Row) {
     if (!row.has_planned_cost) return "No Cost";
     const currency = row.source_cost_currency || "USD";
+    if (row.source_fx_label) return row.source_fx_label;
     const cnyRate = Number(row.source_cny_per_usd);
     if (Number.isFinite(cnyRate) && cnyRate > 0) return `1 USD = ${cnyRate.toFixed(4)} CNY`;
     const fx = Number(row.source_fx_rate_to_usd ?? 1);
@@ -579,9 +612,16 @@ export default function ExpectedProfitabilityPage() {
                 step="0.1"
                 value={cnyPerUsd}
                 onChange={(e) => setCnyPerUsd(e.target.value)}
+                 disabled={!canManageFx || savingFx}
                 placeholder="e.g. 6.8"
               />
-              <div className="mt-1 text-[11px] text-muted-foreground">1 USD = {cnyPerUsd || "-"} CNY</div>
+              <div className="mt-1 text-[11px] text-muted-foreground">{monthlyFx ? plannedFxLabel(monthlyFx, "CNY") : "—"}</div>
+            </div>
+            <div>
+              <Label>VND per USD</Label>
+              <Input type="number" min="0" step="any" value={vndPerUsd} disabled={!canManageFx || savingFx}
+                onChange={(e) => setVndPerUsd(e.target.value)} />
+              <div className="mt-1 text-[11px] text-muted-foreground">{monthlyFx ? plannedFxLabel(monthlyFx, "VND") : "—"}</div>
             </div>
             <div>
               <Label>FX Effective Month</Label>
@@ -613,7 +653,7 @@ export default function ExpectedProfitabilityPage() {
 
             <div className="xl:col-span-8 flex gap-2">
               <Button onClick={() => void load()} disabled={loading}>{loading ? "Loading..." : "Search"}</Button>
-              <Button variant="outline" onClick={() => void saveMonthlyFx()} disabled={savingFx}>
+              <Button variant="outline" onClick={() => void saveMonthlyFx()} disabled={savingFx || !canManageFx}>
                 {savingFx ? "Saving FX..." : "Save Monthly FX"}
               </Button>
               <Button variant="outline" onClick={() => void handleExportExcel()} disabled={loading || rows.length === 0}>
@@ -672,13 +712,13 @@ export default function ExpectedProfitabilityPage() {
                         <div>
                           <div>{fmtMoney(r.planned_unit_cost)}</div>
                           <div className="text-[11px] text-muted-foreground">
-                            {Number(r.source_cny_per_usd) > 0
+                            {r.source_fx_label ?? (Number(r.source_cny_per_usd) > 0
                               ? `1 USD = ${Number(r.source_cny_per_usd).toFixed(4)} CNY`
-                              : r.source_cost_currency || "USD"}
+                              : r.source_cost_currency || "USD")}
                           </div>
                         </div>
                       ) : (
-                        <span className="text-red-600">No Cost</span>
+                        <span className="text-red-600">{r.source_fx_label || "No Cost"}</span>
                       )}
                     </TableCell>
                     <TableCell className="text-right">{fmtMoney(r.optional_unit_cost)}</TableCell>
@@ -689,6 +729,12 @@ export default function ExpectedProfitabilityPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <Button size="sm" onClick={() => void openEditor(r)}>Extra Costs</Button>
+                      {canManageFx && r.po_fx_locked && (
+                        <Button size="sm" variant="outline" className="mt-1"
+                          onClick={() => setFxOverride({ row: r, currency: "CNY", rate: "", reason: "" })}>
+                          PO FX
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -696,6 +742,34 @@ export default function ExpectedProfitabilityPage() {
             </Table>
           </CardContent>
         </Card>
+
+        <Dialog open={!!fxOverride} onOpenChange={(open) => !open && !savingFx && setFxOverride(null)}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Planned FX · {fxOverride?.row.po_no}</DialogTitle></DialogHeader>
+            {fxOverride && (
+              <form className="space-y-3" onSubmit={event => { event.preventDefault(); void savePoFx(); }}>
+                <div>
+                  <Label htmlFor="po-fx-currency">Currency per 1 USD</Label>
+                  <select id="po-fx-currency" className="block w-full rounded-md border p-2" value={fxOverride.currency}
+                    onChange={e => setFxOverride({ ...fxOverride, currency: e.target.value })}>
+                    <option>CNY</option><option>VND</option>
+                  </select>
+                </div>
+                <div>
+                  <Label htmlFor="po-fx-rate">Rate</Label>
+                  <Input id="po-fx-rate" required type="number" min="0.000001" step="any" value={fxOverride.rate}
+                    onChange={e => setFxOverride({ ...fxOverride, rate: e.target.value })} />
+                </div>
+                <div>
+                  <Label htmlFor="po-fx-reason">Reason for changing this PO rate</Label>
+                  <Input id="po-fx-reason" required maxLength={500} value={fxOverride.reason}
+                    onChange={e => setFxOverride({ ...fxOverride, reason: e.target.value })} />
+                </div>
+                <Button type="submit" disabled={savingFx || !fxOverride.reason.trim()}>Save PO FX</Button>
+              </form>
+            )}
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>
           <DialogContent className="max-w-3xl">

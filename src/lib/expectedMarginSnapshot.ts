@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { plannedFxRate } from "@/lib/plannedFx";
 
 const DEFAULT_CNY_PER_USD = 6.8;
 const n = (v: unknown) => {
@@ -24,7 +25,7 @@ export async function createExpectedMarginSnapshot(args: {
   const { poHeaderId, userId = null, userEmail = null } = args;
   const { data: header, error: headerError } = await supabaseAdmin
     .from("po_headers")
-    .select("id,po_no,status,confirmed_at,order_date")
+    .select("id,po_no,status,confirmed_at,order_date,planned_fx")
     .eq("id", poHeaderId)
     .maybeSingle();
   if (headerError) throw headerError;
@@ -62,7 +63,7 @@ export async function createExpectedMarginSnapshot(args: {
     .limit(1)
     .maybeSingle();
   if (fxError && !missingTable(fxError)) throw fxError;
-  const cnyPerUsd = n(fxRow?.cny_per_usd) > 0 ? n(fxRow?.cny_per_usd) : DEFAULT_CNY_PER_USD;
+  const cnyPerUsd = plannedFxRate(header.planned_fx, "CNY") ?? (n(fxRow?.cny_per_usd) > 0 ? n(fxRow?.cny_per_usd) : DEFAULT_CNY_PER_USD);
 
   const { data: products, error: productError } = styles.length
     ? await supabaseAdmin
@@ -99,7 +100,8 @@ export async function createExpectedMarginSnapshot(args: {
     const currency = key((product as any).currency) || "CNY";
     const local = localByProduct.get(String((product as any).id));
     if (local === undefined) continue;
-    const usd = currency === "CNY" ? local / cnyPerUsd : currency === "USD" ? local : 0;
+    const rate = currency === "CNY" ? cnyPerUsd : plannedFxRate(header.planned_fx, currency);
+    const usd = rate ? local / rate : 0;
     if (usd > 0) costByStyle.set(key((product as any).style_no), { local, currency, usd });
   }
 

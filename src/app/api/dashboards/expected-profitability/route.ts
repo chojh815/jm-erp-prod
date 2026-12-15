@@ -1,6 +1,7 @@
 // src/app/api/dashboards/expected-profitability/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { plannedFxLabel, plannedFxRate, type PlannedFx } from "@/lib/plannedFx";
 
 function num(v: string | null, fallback?: number) {
   if (v == null || v === "") return fallback;
@@ -10,17 +11,6 @@ function num(v: string | null, fallback?: number) {
 
 function styleKey(v: unknown) {
   return String(v ?? "").trim().toUpperCase();
-}
-
-function developmentFxToUsd(currency: unknown, cnyPerUsd: number) {
-  switch (styleKey(currency)) {
-    case "USD":
-      return 1;
-    case "CNY":
-      return 1 / cnyPerUsd;
-    default:
-      return null;
-  }
 }
 
 export async function GET(req: NextRequest) {
@@ -34,9 +24,6 @@ export async function GET(req: NextRequest) {
     const marginMin = num(sp.get("margin_min"));
     const marginMax = num(sp.get("margin_max"));
     const missingOnly = (sp.get("missing_only") ?? "false") === "true";
-    const requestedCnyPerUsd = num(sp.get("cny_per_usd"), 6.8) ?? 6.8;
-    const cnyPerUsd = requestedCnyPerUsd > 0 ? requestedCnyPerUsd : 6.8;
-
     let query = supabaseAdmin
       .from("v_expected_profitability")
       .select("*")
@@ -84,6 +71,35 @@ export async function GET(req: NextRequest) {
     }
 
     const sourceRows = Array.isArray(data) ? data : [];
+    type OrderFx = { id: string; order_date: string | null; planned_fx: PlannedFx | null };
+    const poByLine = new Map<string, OrderFx>();
+    const lineIds = sourceRows.map(row => String(row.po_line_id)).filter(Boolean);
+    for (let start = 0; start < lineIds.length; start += 200) {
+      const { data: links, error: linksError } = await supabaseAdmin
+        .from("po_lines").select("id,po_headers!inner(id,order_date,planned_fx)")
+        .in("id", lineIds.slice(start, start + 200));
+      if (linksError) throw linksError;
+      for (const link of links ?? []) {
+        const header = Array.isArray(link.po_headers) ? link.po_headers[0] : link.po_headers;
+        if (header) poByLine.set(link.id, header);
+      }
+    }
+
+    const months = new Map<string, Promise<PlannedFx>>();
+    function previewFx(orderDate: string | null): Promise<PlannedFx> {
+      const month = orderDate ? orderDate.slice(0, 7) + "-01" : "";
+      const previous = months.get(month);
+      if (previous) return previous;
+      const loading = (async () => {
+        const { data: fx, error: fxError } = await supabaseAdmin
+          .rpc("resolve_planned_po_fx", { p_order_date: month || null });
+        if (fxError) throw fxError;
+        return fx as PlannedFx;
+      })();
+      months.set(month, loading);
+      return loading;
+    }
+
     const productStyles = Array.from(
       new Set(
         sourceRows
@@ -94,7 +110,7 @@ export async function GET(req: NextRequest) {
 
     const developmentCostByStyle = new Map<
       string,
-      { costUsd: number; currency: string; fxToUsd: number }
+      { localCost: number; currency: string }
     >();
     if (productStyles.length > 0) {
       const { data: productRows, error: productError } = await supabaseAdmin
@@ -144,51 +160,49 @@ export async function GET(req: NextRequest) {
         for (const product of productRows ?? []) {
           const key = styleKey((product as any).style_no);
           const currency = styleKey((product as any).currency) || "CNY";
-          const fxToUsd = developmentFxToUsd(currency, cnyPerUsd);
           const localCost = localCostByProduct.get(String((product as any).id));
-          if (!key || fxToUsd === null || localCost === undefined) continue;
-          developmentCostByStyle.set(key, {
-            costUsd: localCost * fxToUsd,
-            currency,
-            fxToUsd,
-          });
+          if (!key || localCost === undefined) continue;
+          developmentCostByStyle.set(key, { localCost, currency });
         }
       }
     }
 
-    const enrichedRows = sourceRows.map((row: any) => {
-      const hasWorksheetCost = row.planned_unit_cost !== null && row.planned_unit_cost !== undefined;
+    const enrichedRows = await Promise.all(sourceRows.map(async (row: any) => {
+      const po = poByLine.get(String(row.po_line_id));
+      const basis = po?.planned_fx ?? await previewFx(po?.order_date ?? row.order_date ?? null);
+      const common = { ...row, po_header_id: po?.id, po_fx_locked: !!po?.planned_fx };
       const developmentCost = developmentCostByStyle.get(styleKey(row.jm_style_no));
-      const hasDevelopmentCost = developmentCost !== undefined;
-      if (!hasDevelopmentCost) {
-        return { ...row, has_planned_cost: hasWorksheetCost };
+      if (!developmentCost) {
+        return { ...common, has_planned_cost: row.planned_unit_cost != null };
       }
 
+      const rate = plannedFxRate(basis, developmentCost.currency);
+      const planned = rate ? Math.round((developmentCost.localCost / rate) * 1e6) / 1e6 : null;
       const qty = Number(row.qty ?? 0);
       const revenue = Number(row.revenue_usd ?? 0);
       const optionalUnitCost = Number(row.optional_unit_cost ?? 0);
-      const totalUnitCost = developmentCost.costUsd + optionalUnitCost;
-      const expectedCogs = qty * totalUnitCost;
-      const expectedMargin = revenue - expectedCogs;
+      const totalUnitCost = planned === null ? null : planned + optionalUnitCost;
+      const expectedCogs = totalUnitCost === null ? null : qty * totalUnitCost;
+      const expectedMargin = expectedCogs === null ? null : revenue - expectedCogs;
 
       return {
-        ...row,
-        planned_unit_cost: developmentCost.costUsd,
+        ...common,
+        planned_unit_cost: planned,
         total_unit_cost: totalUnitCost,
         expected_cogs: expectedCogs,
         expected_margin: expectedMargin,
-        margin_pct: revenue > 0 ? expectedMargin / revenue : null,
-        has_planned_cost: true,
+        margin_pct: revenue > 0 && expectedMargin !== null ? expectedMargin / revenue : null,
+        has_planned_cost: planned !== null,
         source_cost_currency: `${developmentCost.currency} (PRODUCT DEVELOPMENT)`,
-        source_fx_rate_to_usd: developmentCost.fxToUsd,
-        source_cny_per_usd: developmentCost.currency === "CNY" ? cnyPerUsd : null,
+        source_fx_rate_to_usd: rate ? 1 / rate : null,
+        source_fx_label: plannedFxLabel(basis, developmentCost.currency),
+        source_cny_per_usd: developmentCost.currency === "CNY" ? rate : null,
       };
-    });
+    }));
 
-    // These filters must run after Product Development fallback costs are applied.
     const rows = enrichedRows.filter((row: any) => {
       if (missingOnly && row.has_planned_cost) return false;
-      const margin = row.margin_pct === null || row.margin_pct === undefined ? null : Number(row.margin_pct);
+      const margin = row.margin_pct == null ? null : Number(row.margin_pct);
       if (marginMin != null && (margin === null || margin < marginMin / 100)) return false;
       if (marginMax != null && (margin === null || margin > marginMax / 100)) return false;
       return true;
@@ -207,7 +221,7 @@ export async function GET(req: NextRequest) {
     );
 
     summary.margin_pct =
-      summary.revenue_usd > 0 ? summary.expected_margin / summary.revenue_usd : null;
+      summary.revenue_usd > 0 && summary.missing_count === 0 ? summary.expected_margin / summary.revenue_usd : null;
     summary.row_count = rows.length;
 
     const buyerMap = new Map<string, { id: string; name: string }>();
@@ -220,7 +234,7 @@ export async function GET(req: NextRequest) {
     const buyers = Array.from(buyerMap.values()).sort((a, b) => a.name.localeCompare(b.name));
 
     return NextResponse.json(
-      { success: true, rows, summary, buyers, cny_per_usd: cnyPerUsd },
+      { success: true, rows, summary, buyers },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (e: any) {

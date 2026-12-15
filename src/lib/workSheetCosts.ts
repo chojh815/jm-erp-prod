@@ -1,3 +1,5 @@
+import { plannedFxRate, type PlannedFx } from "./plannedFx";
+
 type Amount = number | string | null | undefined;
 
 export type WorkSheetCostLine = {
@@ -20,6 +22,7 @@ export type WorkSheetCostLine = {
   fx_rate?: Amount;
   actual_fx_rate?: Amount;
   planned_material_fx_rate?: Amount;
+  po_planned_fx?: PlannedFx | null;
   actual_material_fx_rate?: Amount;
   sales_fx_rate?: Amount;
   planned_unit_cost_usd?: Amount;
@@ -88,11 +91,11 @@ export function calculateWorkSheetCosts(line: WorkSheetCostLine, materials: Mate
   const extraTotal = outsourced ? null : total([costNumber(line.inhouse_extra_material_actual), costNumber(line.inhouse_extra_processing_actual)]);
   const extraMaterial = extraTotal !== null && qty > 0 ? extraTotal / qty : null;
   const materialCurrency = line.material_currency?.trim().toUpperCase() || "CNY";
-  const plannedMaterialFx = line.planned_material_fx_rate ?? ((!outsourced || materialCurrency === currency) ? line.fx_rate : null);
+  const plannedMaterialFx = line.po_planned_fx ? plannedFxRate(line.po_planned_fx, materialCurrency) : line.planned_material_fx_rate ?? ((!outsourced || materialCurrency === currency) ? line.fx_rate : null);
   const actualMaterialFx = line.actual_material_fx_rate ?? ((!outsourced || materialCurrency === currency) ? line.actual_fx_rate : null);
   const plannedVendor = costNumber(line.vendor_unit_cost_local);
   const actualVendor = costNumber(line.actual_vendor_unit_cost_local);
-  const vendorPlannedUsd = outsourced ? costToUsd(plannedVendor, currency, line.fx_rate) : null;
+  const vendorPlannedUsd = outsourced ? costToUsd(plannedVendor, currency, line.po_planned_fx ? plannedFxRate(line.po_planned_fx, currency) : line.fx_rate) : null;
   const vendorActualUsd = outsourced ? costToUsd(actualVendor, currency, line.actual_fx_rate) : null;
   const plannedComponents = outsourced ? [{ amount: plannedVendor, usd: vendorPlannedUsd }] : [];
   const actualComponents = outsourced ? [{ amount: actualVendor, usd: vendorActualUsd }] : [];

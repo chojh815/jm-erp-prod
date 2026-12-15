@@ -1,5 +1,6 @@
 "use client";
 
+import { plannedFxLabel, type PlannedFx } from "@/lib/plannedFx";
 import * as React from "react";
 import { COURIER_CARRIERS, getPoCourierCarrier } from "@/lib/courierCarrier";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -386,6 +387,22 @@ React.useEffect(() => {
   const [courierCarrier, setCourierCarrier] = React.useState("FEDEX");
   const [destination, setDestination] = React.useState("");
   const [orderDate, setOrderDate] = React.useState("");
+  const [plannedFxPreview, setPlannedFxPreview] = React.useState<PlannedFx | null>(null);
+
+  React.useEffect(() => {
+    setPlannedFxPreview(null);
+    if (!orderDate || status !== "DRAFT") return;
+    const controller = new AbortController();
+    const month = encodeURIComponent(orderDate.slice(0, 7));
+    void fetch(`/api/dashboards/expected-profitability/fx-rate?month=${month}`, {
+      cache: "no-store", signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!controller.signal.aborted) setPlannedFxPreview(data.basis ?? null);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [orderDate, status]);
   const [reqShipDate, setReqShipDate] = React.useState("");
   const [cancelDate, setCancelDate] = React.useState("");
   const [cancelReason, setCancelReason] = React.useState("");
@@ -3903,6 +3920,13 @@ const canCreateProforma =
                             ? "Saving..."
                             : "Save as Confirmed"}
                         </Button>
+                        {status === "DRAFT" && plannedFxPreview && (
+                          <div className="space-y-0.5 text-xs text-muted-foreground">
+                            <p>Planned FX on confirmation</p>
+                            <p>{plannedFxLabel(plannedFxPreview, "CNY")}</p>
+                            {plannedFxPreview.VND && <p>{plannedFxLabel(plannedFxPreview, "VND")}</p>}
+                          </div>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
