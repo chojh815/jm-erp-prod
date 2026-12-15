@@ -1,4 +1,4 @@
-import { plannedFxRate, type PlannedFx } from "./plannedFx";
+import { plannedFxRate, type PlannedFx } from "@/lib/plannedFx";
 
 type Amount = number | string | null | undefined;
 
