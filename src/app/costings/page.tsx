@@ -262,9 +262,6 @@ async function deleteRow(r: CostingListRow) {
               </Table>
             </div>
 
-            <div className="mt-3 text-xs text-muted-foreground">
-              Tip: Offer/Margin/FX가 “—”면, 해당 row의 DB 값이 NULL이거나(저장 안 됨), Detail Save 로직이 컬럼명을 잘못 쓰는 경우입니다.
-            </div>
           </CardContent>
         </Card>
       </div>

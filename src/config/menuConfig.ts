@@ -73,13 +73,13 @@ export const MENU_SECTIONS: MenuSection[] = [
         // 권한명이 아직 확정되지 않았으므로, 우선 Costings와 동일 권한으로 노출.
         perm: "dev.costings.view",
       },
-      {
+      ...(process.env.NEXT_PUBLIC_HIDE_RED_QUOTATIONS === "1" ? [] : [{
         label: "RED Quotations",
         href: "/red/quotations",
         // RED 전용 견적(기존 Costing/Quotation 플로우와 독립)
         // 우선 기존 Quotations와 동일 권한으로 노출
         perm: "dev.costings.view",
-      },
+      }]),
       {
        label: "Development & Samples",
        href: "/sample-requests",

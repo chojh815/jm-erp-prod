@@ -3,6 +3,8 @@ import React from "react";
 import QuotationPurgeDialog from "./QuotationPurgeDialog";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
+import { DEFAULT_QUOTE_POLICY, packCost, quotePrice, sharedCostWarnings } from "@/lib/quotePricing";
+import { CostEvidence, PriceIndicator, compareQuotes, quoteRequest } from "./QuotePhaseOne";
 import {
   assertQuoteReady,
   type QuoteDocument,
@@ -61,6 +63,15 @@ async function json(url: string, init?: RequestInit) {
 }
 export default function GeneralQuoteEditor({ id }: { id?: string }) {
   const [createAllowed, setCreateAllowed] = React.useState(false);
+  const [admin, setAdmin] = React.useState(false);
+  const [settingsBuyer, setSettingsBuyer] = React.useState("");
+  const [settings, setSettings] = React.useState(DEFAULT_QUOTE_POLICY);
+  const [dispatchDate, setDispatchDate] = React.useState(today);
+  const [dispatchMethod, setDispatchMethod] = React.useState("");
+  const [compare, setCompare] = React.useState<{ version: number; document: QuoteDocument } | null>(null);
+  const [history, setHistory] = React.useState<Record<string, any[]>>({});
+  const [costTarget, setCostTarget] = React.useState("");
+  const [pricingRefresh, setPricingRefresh] = React.useState(false);
   const router = useRouter(),
     [data, setData] = React.useState<any>(null),
     [doc, setDoc] = React.useState<QuoteDocument>(empty),
@@ -85,10 +96,27 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       .then((j) => {
         setBuyers(j.buyers || []);
         setCreateAllowed(j.canCreate === true);
+        setAdmin(j.canManagePricing === true);
       })
       .catch((e) => setMessage(e.message));
     if (!id) setDoc((d) => (d.lines.length ? d : { ...d, lines: [line()] }));
   }, [id]);
+  React.useEffect(() => {
+    if (!admin) return;
+    let active = true;
+    void quoteRequest("/api/quotations/pricing?buyer=" + settingsBuyer)
+      .then((r) => { if (active) setSettings(r.policy); })
+      .catch((e) => { if (active) setMessage(e.message); });
+    return () => { active = false; };
+  }, [admin, settingsBuyer]);
+  React.useEffect(() => {
+    if (id) return;
+    let active = true;
+    void quoteRequest("/api/quotations/pricing?buyer=" + (doc.header.buyer_id || ""))
+      .then((r) => { if (active) setDoc((d) => ({ ...d, pricing: r.policy })); })
+      .catch((e) => { if (active) setMessage(e.message); });
+    return () => { active = false; };
+  }, [id, doc.header.buyer_id]);
   async function load(v = version, s = source) {
     if (!id) return;
     const token = ++seq.current;
@@ -109,7 +137,10 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       setVersion(j.version.id);
       setDirty(false);
       setAck(false);
+      setCompare(null);
+      setHistory({});
       setCurrencyConfirm(false);
+      setPricingRefresh(false);
       setMessage("");
     } catch (e: any) {
       if (token === seq.current) setMessage(e.message);
@@ -134,9 +165,11 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
   }, [dirty]);
   function change(fn: (d: QuoteDocument) => void) {
     if (!editable || busy) return;
-    const next = structuredClone(doc);
-    fn(next);
-    setDoc(next);
+    setDoc((current) => {
+      const next = structuredClone(current);
+      fn(next);
+      return next;
+    });
     setDirty(true);
   }
   const send = (url: string, body: any, method = "POST") =>
@@ -155,7 +188,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
             {
               version_id: version,
               revision: data.revision,
-              document: doc,
+              document: { ...doc, apply_pricing_defaults: pricingRefresh },
               source,
               acknowledge_review: ack,
               confirm_currency_change: currencyConfirm,
@@ -190,16 +223,16 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         setMessage(e.message);
         return;
       }
-      if (
-        !window.confirm(
-          "이 버전을 발송본으로 기록하고 잠그시겠습니까? 메일은 자동 전송하지 않습니다.",
-        )
-      )
+      if (!dispatchDate || !dispatchMethod) {
+        setMessage("발송일과 발송 방법을 선택해 주세요.");
+        return;
+      }
+      if (!window.confirm("발송일과 방법을 기록하고 이 Rev의 가격·원가표 근거를 잠글까요?"))
         return;
     } else {
-      const n = window.prompt("수정 이유 / 네고 내용 (선택)", "");
-      if (n === null) return;
-      note = n;
+      const n = window.prompt("수정 이유 / 네고 내용", "");
+      if (!n?.trim()) return;
+      note = n.trim();
     }
     setBusy(true);
     try {
@@ -209,9 +242,14 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         revision: data.revision,
         note,
         source,
+        date: dispatchDate,
+        method: dispatchMethod,
       });
       setSource("");
       await load(r.version_id, "");
+      if (action === "revise") {
+        setCompare({ version: data.version.version_no, document: doc });
+      }
       setMessage(
         action === "sent"
           ? "발송본으로 기록했습니다."
@@ -243,16 +281,77 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         throw new Error(
           "Costing 오퍼는 USD입니다. 견적 통화를 USD로 확인한 후 추가해 주세요.",
         );
+      const copy = j.line as QuoteLine;
       setDoc((d) => ({
         ...d,
-        lines: [...d.lines.filter((l) => l.style_no.trim()), j.line],
+        lines: costTarget ? d.lines.map((entry) => entry.id === costTarget
+          ? { ...entry, cost: copy.cost, costing_id: cid, cost_request: { source: "costing" as const, id: cid } }
+          : entry) : [...d.lines.filter((l) => l.style_no.trim()), { ...copy, offer_price: null, cost_request: { source: "costing" as const, id: cid } }],
       }));
+      setCostTarget("");
       setDirty(true);
     } catch (e: any) {
       setMessage(e.message);
     } finally {
       setBusy(false);
     }
+  }
+  async function importDevelopment(entry: QuoteLine) {
+    if (!entry.style_no.trim()) { setMessage("먼저 JM Style No를 입력해 주세요."); return; }
+    setBusy(true);
+    try {
+      const copy = await quoteRequest("/api/quotations/pricing?development=" + encodeURIComponent(entry.style_no));
+      setDoc((current) => ({ ...current, lines: current.lines.map((l) => l.id === entry.id ? {
+        ...l, cost: copy.cost, image_url: copy.image_url, spec: l.spec || copy.spec,
+        costing_id: null, cost_request: { source: "development", id: entry.style_no.trim() },
+      } : l) }));
+      setDirty(true);
+    } catch (e: any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  }
+  async function lastOffer(line: QuoteLine, buyerItem = false) {
+    const buyer = doc.header.buyer_id;
+    const style = buyerItem ? line.buyer_item_no : line.style_no;
+    if (!buyer || !style?.trim()) { setMessage("바이어와 조회할 품번을 입력해 주세요."); return; }
+    try {
+      const response = await quoteRequest("/api/quotations/pricing?" + new URLSearchParams({
+        buyer, style, ...(buyerItem ? { buyer_item: "1" } : {}),
+      }));
+      setHistory((current) => ({ ...current, [line.id]: response.rows }));
+      if (response.truncated) setMessage("최근 발송 가격 500행에서 조회했습니다.");
+    } catch (e: any) { setMessage(e.message); }
+  }
+  async function compareWith(compareId: string) {
+    if (!compareId) { setCompare(null); return; }
+    try {
+      const old = await quoteRequest("/api/quotations/" + id + "?version_id=" + compareId);
+      setCompare({ version: old.version.version_no, document: old.document });
+    } catch (e: any) { setMessage(e.message); }
+  }
+  async function saveSettings(inherit = false) {
+    try {
+      const result = await quoteRequest("/api/quotations/pricing", {
+        buyer: settingsBuyer, policy: settings, inherit,
+      }, "PUT");
+      setSettings(result.policy);
+      setMessage("견적 기본값을 저장했습니다.");
+    } catch (e: any) { setMessage(e.message); }
+  }
+  const policy = doc.pricing || DEFAULT_QUOTE_POLICY;
+  const duplicateCosts = sharedCostWarnings(doc.lines);
+  const comparison = compare ? compareQuotes(compare.document, doc) : [];
+  function priceInfo(entry: QuoteLine, tier?: QuoteLine["tiers"][number]) {
+    if (doc.dispatch) return (tier ? tier.metrics : entry.metrics) ?? null;
+    if (!entry.cost || doc.header.currency !== "USD") return null;
+    return quotePrice(packCost(entry.cost, tier), entry.cost.currency, tier ? tier.offer_price : entry.offer_price, policy);
+  }
+  function addPackPrices(entry: QuoteLine, index: number) {
+    const fresh = [3, 4, 5, 6].flatMap((pcs) => [1000, 3000, 5000].flatMap((qty) => {
+      if (entry.tiers.some((tier) => tier.pcs_per_pkg === pcs && tier.qty === qty && !tier.pack_contents && !tier.ship_from)) return [];
+      return [{ id: crypto.randomUUID(), pcs_per_pkg: pcs, qty, offer_price: null, ship_from: "", remarks: "" }];
+    }));
+    if (entry.tiers.length + fresh.length > 50) { setMessage("한 라인의 수량별 가격은 최대 50개입니다."); return; }
+    change((d) => { d.lines[index].tiers.push(...fresh); });
   }
   async function filesUpload(l: QuoteLine, files: FileList | null) {
     if (!id || !files?.length) return;
@@ -416,7 +515,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           <button
             className="rounded border px-3 py-2 text-sm"
             disabled={
-              busy || dirty || !data.canCreate || !!data.quotation.archived_at
+              busy || dirty || !data.canCreate || !!data.quotation.archived_at || data.versions[0]?.id !== version
             }
             onClick={() => void action("revise")}
           >
@@ -438,11 +537,45 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           </button>
         </div>
       )}
+      {data?.versions?.length > 1 && <section className="space-y-2 rounded border p-4">
+        <label className="text-sm">Compare / Diff{" "}
+          <select className="rounded border p-2" defaultValue="" onChange={(e) => void compareWith(e.target.value)}>
+            <option value="">비교할 Rev 선택</option>
+            {data.versions.filter((v: any) => v.id !== version).map((v: any) => <option key={v.id} value={v.id}>Rev {v.version_no}</option>)}
+          </select>
+        </label>
+        {compare && <div className="text-sm">
+          <p>Rev {compare.version} → Rev {data.version.version_no}</p>
+          <p>원가표 근거 {(compare.document.evidence || []).map((n) => "#" + n).join(", ") || "—"} → {(doc.evidence || []).map((n) => "#" + n).join(", ") || "—"}</p>
+          {comparison.length ? <ul className="list-disc pl-5">{comparison.map((row, index) => <li key={index}>{row}</li>)}</ul> : <p>변경 없음</p>}
+        </div>}
+      </section>}
+      {admin && <details className="space-y-2 rounded border p-4">
+        <summary className="font-medium">견적 가격 설정</summary>
+        <div className="grid gap-2 sm:grid-cols-4">
+          <label className="text-sm">적용 범위
+            <select className={cls} value={settingsBuyer} onChange={(e) => setSettingsBuyer(e.target.value)}>
+              <option value="">회사 기본값</option>
+              {buyers.map((buyer) => <option key={buyer.id} value={buyer.id}>{buyer.name}</option>)}
+            </select>
+          </label>
+          {([["fx","CNY / USD"],["target","목표 배수"],["floor","빨간색 기준"]] as const).map(([key, label]) => <label className="text-sm" key={key}>{label}
+            <input className={cls} type="number" step="any" min="0" value={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: Number(e.target.value) })} />
+          </label>)}
+        </div>
+        <div className="flex gap-2">
+          <button className="rounded border px-3 py-2" onClick={() => void saveSettings()}>기본값 저장</button>
+          {settingsBuyer && <button className="rounded border px-3 py-2" onClick={() => void saveSettings(true)}>회사 기본값 사용</button>}
+        </div>
+      </details>}
+      {id && data && <CostEvidence id={id} today={today()} selected={doc.evidence || []}
+        editable={editable && !busy} canUpload={canEdit && !data.quotation.archived_at}
+        onSelect={(numbers) => change((d) => { d.evidence = numbers; })} />}
       {data?.version && (
         <p className="text-xs text-muted-foreground">
           수정 이유: {data.version.change_note || "최초 견적"} · 발송 기록:{" "}
           {data.version.sent_at
-            ? new Date(data.version.sent_at).toLocaleString("ko-KR", {
+            ? doc.dispatch ? doc.dispatch.date + " · " + (doc.dispatch.method === "EMAIL" ? "메일" : "WeChat") : new Date(data.version.sent_at).toLocaleString("ko-KR", {
                 timeZone: "Asia/Seoul",
               })
             : "미발송"}
@@ -482,19 +615,35 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         </div>
       )}
       <fieldset disabled={!editable || busy} className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-end gap-3 rounded border p-4 text-sm">
+          <label>CNY / USD<input className={cls} type="number" min="0" step="any" value={policy.fx}
+            onChange={(e) => change((d) => { d.pricing = { ...policy, fx: Number(e.target.value) }; })} /></label>
+          <div className="pb-2">목표 x{policy.target} ({((1 - 1 / policy.target) * 100).toFixed(2)}%) · 빨간색 x{policy.floor} 이하</div>
+          <button type="button" className="rounded border px-3 py-2" onClick={() => {
+            void quoteRequest("/api/quotations/pricing?buyer=" + (doc.header.buyer_id || ""))
+              .then((r) => { setPricingRefresh(true); change((d) => { d.pricing = r.policy; }); })
+              .catch((e) => setMessage(e.message));
+          }}>바이어 기본값 적용</button>
+        </div>
         <div className="grid gap-3 rounded border p-4 md:grid-cols-3">
           <label className="text-sm">
             Buyer
             <select
               className={cls}
               value={doc.header.buyer_id || ""}
-              onChange={(e) =>
+              onChange={(e) => {
+                const buyer = e.target.value || null;
                 change((d) => {
-                  d.header.buyer_id = e.target.value || null;
-                  const b = buyers.find((b) => b.id === e.target.value);
+                  d.header.buyer_id = buyer;
+                  const b = buyers.find((b) => b.id === buyer);
                   d.header.buyer_name = b?.name || "";
-                })
-              }
+                });
+                if (id) {
+                  void quoteRequest("/api/quotations/pricing?buyer=" + (buyer || ""))
+                    .then((r) => setDoc((current) => current.header.buyer_id === buyer ? { ...current, pricing: r.policy } : current))
+                    .catch((error) => setMessage(error.message));
+                }
+              }}
             >
               <option value="">바이어 선택</option>
               {buyers.map((b) => (
@@ -579,9 +728,13 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         </div>
         <div className="rounded border p-3">
           <p className="text-sm">
-            Costing의 저장된 오퍼와 실제 원가 버전·환율·마진을 복사합니다.
+            Costing 원가를 새 행에 추가하거나 기존 행에 복사합니다.
           </p>
           <div className="mt-2 flex gap-2">
+            <select className="rounded border px-2 text-sm" aria-label="Costing 적용 행" value={costTarget} onChange={(e) => setCostTarget(e.target.value)}>
+              <option value="">새 행 추가</option>
+              {doc.lines.filter((l) => l.style_no).map((l) => <option key={l.id} value={l.id}>{l.style_no}</option>)}
+            </select>
             <input
               className={cls}
               placeholder="Style No 검색"
@@ -626,11 +779,13 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
             <div className="grid gap-3 md:grid-cols-6">
               {[
                 ["style_no", "Style No", "text"],
+                ["buyer_item_no", "바이어 품번", "text"],
                 ["description", "Description", "text"],
+                ["spec", "스펙 / 옵션", "text"],
                 ["qty", "Qty", "number"],
                 ["unit", "단위", "text"],
                 ["offer_price", "최종 오퍼 / " + l.unit, "number"],
-                ["target_price", "Target", "number"],
+                ["target_price", "바이어 타깃가", "number"],
               ].map(([key, label, type]) => (
                 <label key={key} className="text-sm">
                   {label}
@@ -654,6 +809,24 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 </label>
               ))}
             </div>
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <PriceIndicator result={priceInfo(l)} />
+              {l.offer_price == null && priceInfo(l)?.target != null && <button type="button" className="underline" onClick={() => {
+                change((d) => { d.lines[i].offer_price = priceInfo(l)!.target; });
+              }}>목표가를 오퍼에 입력</button>}
+              {duplicateCosts.has(l.id) && <span className="rounded bg-amber-100 px-2 py-1 text-amber-900">같은 원가 다른 가격</span>}
+              <button type="button" className="underline" onClick={() => void lastOffer(l)}>JM 스타일 마지막 오퍼</button>
+              {l.buyer_item_no && <button type="button" className="underline" onClick={() => void lastOffer(l, true)}>바이어 품번 마지막 오퍼</button>}
+            </div>
+            {history[l.id] && <ul className="space-y-1 border-l pl-3 text-sm">
+              {history[l.id].length ? history[l.id].map((row, index) => <li key={index}>
+                {row.sent_date} · {row.quotation_no} Rev {row.version_no} · {row.pcs_per_pkg ? row.pcs_per_pkg + " PCS/PKG · " : ""}
+                MOQ {row.moq} {row.unit} · {row.currency} {row.offer_price}
+              </li>) : <li>발송 오퍼 이력 없음</li>}
+            </ul>}
+            {data?.version.previous_version_id && <label className="block text-sm">바이어 할인 요청 내용
+              <input className={cls} value={l.discount_reason || ""} onChange={(e) => change((d) => { d.lines[i].discount_reason = e.target.value; })} />
+            </label>}
             <label className="block text-sm">
               행 비고
               <input
@@ -671,7 +844,25 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
               {(l.qty * (l.offer_price || 0)).toFixed(2)}
             </p>
             <details className="text-sm">
-              <summary>내부 원가 근거 (바이어 출력 제외)</summary>
+              <summary>내부 원가 근거 · {l.cost ? l.cost.currency + " " + l.cost.unit : "미입력"}</summary>
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <button type="button" className="rounded border px-3 py-2" onClick={() => void importDevelopment(l)}>PD 원가 복사</button>
+                <button type="button" className="rounded border px-3 py-2" onClick={() => change((d) => {
+                  d.lines[i].cost = { source: "direct", currency: l.cost?.currency || "CNY", unit: l.cost?.unit ?? 0, packaging: l.cost?.packaging || "unknown" };
+                  d.lines[i].costing_id = null;
+                  delete d.lines[i].cost_request;
+                })}>직접 입력</button>
+                {l.cost && <>
+                  <label>개당 원가<input className={cls} type="number" step="any" min="0" value={l.cost.unit}
+                    disabled={l.cost.source !== "direct"} onChange={(e) => change((d) => { d.lines[i].cost!.unit = Number(e.target.value); })} /></label>
+                  {l.cost.source === "direct" && <label>원가 통화<select className={cls} value={l.cost.currency} onChange={(e) => change((d) => {
+                    d.lines[i].cost!.currency = e.target.value === "USD" ? "USD" : "CNY";
+                  })}><option>CNY</option><option>USD</option></select></label>}
+                  <label>기준 원가의 포장비<select className={cls} value={l.cost.packaging} onChange={(e) => change((d) => {
+                    d.lines[i].cost!.packaging = e.target.value as "included" | "excluded" | "unknown";
+                  })}><option value="unknown">미확인</option><option value="included">포장 포함</option><option value="excluded">포장 제외</option></select></label>
+                </>}
+              </div>
               <p>
                 Costing: {l.costing_id || "직접 입력"} · 원가 버전:{" "}
                 {l.internal.costing_snapshot?.version ??
@@ -689,14 +880,38 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                   "—"}
               </p>
             </details>
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium">
-                수량별 오퍼 / MOQ ({doc.header.currency})
-              </h3>
+            <details className="space-y-2" open={l.tiers.length > 0 || undefined}>
+              <summary className="text-sm font-medium">수량별 오퍼 / 팩 × MOQ ({doc.header.currency})</summary>
+              {l.tiers.some((tier) => tier.pcs_per_pkg) && <div className="overflow-x-auto">
+                <table className="min-w-full text-sm">
+                  <thead><tr><th className="border p-2 text-left">PCS / PKG</th>
+                    {[...new Set(l.tiers.filter((t) => t.pcs_per_pkg).map((t) => t.qty))].sort((a, b) => a - b)
+                      .map((qty) => <th key={qty} className="border p-2">MOQ {qty} pkg</th>)}
+                  </tr></thead>
+                  <tbody>{[...new Set(l.tiers.flatMap((t) => t.pcs_per_pkg ? [t.pcs_per_pkg] : []))].sort((a, b) => a - b).map((pcs) => (
+                    <tr key={pcs}><th className="border p-2 text-left">{pcs}</th>
+                      {[...new Set(l.tiers.filter((t) => t.pcs_per_pkg).map((t) => t.qty))].sort((a, b) => a - b).map((qty) => (
+                        <td key={qty} className="border p-2">
+                          {l.tiers.filter((t) => t.pcs_per_pkg === pcs && t.qty === qty).map((t) => (
+                            <div key={t.id} className="flex flex-wrap items-center gap-2">
+                              {(t.pack_contents || t.ship_from) && <span>{[t.pack_contents, t.ship_from].filter(Boolean).join(" · ")}</span>}
+                              <strong>{t.offer_price == null ? "—" : t.offer_price.toFixed(2)}</strong>
+                              <PriceIndicator result={priceInfo(l, t)} />
+                            </div>
+                          ))}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>}
               {l.tiers.map((t, j) => (
-                <div key={t.id} className="grid grid-cols-5 gap-2">
+                <div key={t.id} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {[
                     ["qty", "MOQ", "number"],
+                    ["pcs_per_pkg", "PCS / PKG", "number"],
+                    ["pack_contents", "팩 구성 / 옵션", "text"],
+                    ...(t.pcs_per_pkg ? [["packaging_cost", "팩 포장비", "number"], ["cost_override", "팩 보정 원가", "number"]] : []),
                     ["offer_price", "최종 단가", "number"],
                     ["ship_from", "선적지", "text"],
                     ["remarks", "비고", "text"],
@@ -732,6 +947,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                   >
                     MOQ 제거
                   </button>
+                  <div className="text-sm"><PriceIndicator result={priceInfo(l, t)} /></div>
                 </div>
               ))}
               <button
@@ -750,7 +966,10 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
               >
                 MOQ 추가
               </button>
-            </div>
+              <button type="button" className="ml-2 rounded border px-3 py-1 text-sm" onClick={() => addPackPrices(l, i)}>
+                3/4/5/6 PCS × 1K/3K/5K 추가
+              </button>
+            </details>
           </section>
         ))}
         <button
@@ -828,14 +1047,24 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         >
           {busy ? "처리 중…" : "견적 전체 저장"}
         </button>
-        {id && (
+        {id && editable && (
+          <>
+          <label className="text-sm">발송일
+            <input className={cls} type="date" value={dispatchDate} onChange={(e) => setDispatchDate(e.target.value)} />
+          </label>
+          <label className="text-sm">발송 방법
+            <select className={cls} value={dispatchMethod} onChange={(e) => setDispatchMethod(e.target.value)}>
+              <option value="">선택</option><option value="EMAIL">메일</option><option value="WECHAT">WeChat</option>
+            </select>
+          </label>
           <button
             className="rounded border px-3 py-2 text-sm disabled:opacity-50"
-            disabled={busy || dirty || !editable || !data?.revision}
+            disabled={busy || dirty || !data?.revision || !dispatchDate || !dispatchMethod}
             onClick={() => void action("sent")}
           >
-            발송본 기록 · 잠금
+            발송 처리
           </button>
+          </>
         )}
         <span className="text-sm text-muted-foreground">
           {dirty

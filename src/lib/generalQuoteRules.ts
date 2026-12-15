@@ -1,3 +1,5 @@
+import { DEFAULT_QUOTE_POLICY, type PackPrice, type QuoteCost, type QuotePolicy } from "@/lib/quotePricing";
+
 export class QuoteError extends Error {
   constructor(
     message: string,
@@ -8,12 +10,13 @@ export class QuoteError extends Error {
 }
 export const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export type QuoteTier = {
+export type QuoteTier = PackPrice & {
   id: string;
   qty: number;
   offer_price: number | null;
   ship_from: string;
   remarks: string;
+  metrics?: ReturnType<typeof import("@/lib/quotePricing").quotePrice>;
 };
 export type QuoteLine = {
   id: string;
@@ -27,6 +30,13 @@ export type QuoteLine = {
   costing_id: string | null;
   internal: Record<string, any>;
   tiers: QuoteTier[];
+  buyer_item_no?: string;
+  spec?: string;
+  image_url?: string;
+  cost?: QuoteCost;
+  cost_request?: { source: "development" | "costing"; id: string };
+  discount_reason?: string;
+  metrics?: ReturnType<typeof import("@/lib/quotePricing").quotePrice>;
 };
 export type QuoteDocument = {
   header: {
@@ -43,6 +53,9 @@ export type QuoteDocument = {
     remarks: string;
   };
   lines: QuoteLine[];
+  pricing?: QuotePolicy;
+  evidence?: number[];
+  dispatch?: { date: string; method: "EMAIL" | "WECHAT" };
   requires_review: boolean;
   source_note: string;
 };
@@ -64,7 +77,7 @@ function numeric(v: any, label: string, integer = false): number | null {
     throw new QuoteError(label + " 값은 유효한 0 이상의 숫자여야 합니다.");
   return n;
 }
-function date(v: any, required = false) {
+export function quoteDate(v: any, required = false) {
   const s = text(v, 30);
   if (!s && !required) return "";
   if (
@@ -74,6 +87,14 @@ function date(v: any, required = false) {
   )
     throw new QuoteError("올바른 날짜가 필요합니다.");
   return s;
+}
+export function normalizeQuotePolicy(input: Partial<QuotePolicy> | undefined): QuotePolicy {
+  const fx = numeric(input?.fx, "CNY / USD") ?? DEFAULT_QUOTE_POLICY.fx;
+  const target = numeric(input?.target, "목표 배수") ?? DEFAULT_QUOTE_POLICY.target;
+  const floor = numeric(input?.floor, "빨간색 기준 배수") ?? DEFAULT_QUOTE_POLICY.floor;
+  if (fx < 0.000001 || floor < 0.000001 || target <= floor)
+    throw new QuoteError("환율과 경고 기준은 0.000001 이상이며 목표 배수는 경고 기준보다 커야 합니다.");
+  return { fx, target, floor };
 }
 export function normalizeQuote(value: any): QuoteDocument {
   const h = value?.header || {},
@@ -114,31 +135,52 @@ export function normalizeQuote(value: any): QuoteDocument {
     const tiers = incoming.map((t: any): QuoteTier => {
       const tid = text(t.id),
         q = numeric(t.qty, "MOQ", true),
-        ship = text(t.ship_from, 100);
+        ship = text(t.ship_from, 100),
+        pcs = numeric(t.pcs_per_pkg, "PCS / PKG", true),
+        contents = text(t.pack_contents, 180),
+        key = JSON.stringify([q, ship, pcs, contents.toLowerCase()]);
+      if (pcs === 0 || (pcs != null && pcs > 100000))
+        throw new QuoteError("팩당 수량을 확인해 주세요.");
       if (
         !UUID.test(tid) ||
         tierIds.has(tid) ||
         !q ||
         q > 1e8 ||
-        tierKeys.has(q + "|" + ship)
+        tierKeys.has(key)
       )
         throw new QuoteError("MOQ 행의 ID·수량·선적지 중복을 확인해 주세요.");
       tierIds.add(tid);
-      tierKeys.add(q + "|" + ship);
+      tierKeys.add(key);
       return {
         id: tid,
         qty: q,
         offer_price: numeric(t.offer_price, "수량별 오퍼"),
         ship_from: ship,
         remarks: text(t.remarks, 1000),
+        ...(pcs != null ? {
+          pcs_per_pkg: pcs, pack_contents: contents,
+          packaging_cost: numeric(t.packaging_cost, "팩당 포장비"),
+          cost_override: numeric(t.cost_override, "팩 보정 원가"),
+        } : {}),
       };
     });
     const price = numeric(l.offer_price, "오퍼 단가");
     if (price !== null && qty * price > 9e12)
       throw new QuoteError("견적 행 금액이 허용 범위를 초과합니다.");
+    const rawCost = l.cost;
+    const direct = rawCost?.source === "direct" ? numeric(rawCost.unit, "개당 원가") : null;
+    const packaging = rawCost?.packaging;
     return {
+      ...(direct != null ? { cost: {
+        source: "direct" as const, unit: direct,
+        currency: rawCost.currency === "USD" ? "USD" as const : "CNY" as const,
+        packaging: packaging === "included" || packaging === "excluded" ? packaging : "unknown" as const,
+      } } : {}),
       id,
       style_no: style,
+      buyer_item_no: text(l.buyer_item_no, 150),
+      spec: text(l.spec, 2000),
+      discount_reason: text(l.discount_reason, 1000),
       description: text(l.description, 2000),
       qty,
       unit: text(l.unit || "pc", 30),
@@ -157,14 +199,17 @@ export function normalizeQuote(value: any): QuoteDocument {
       buyer_name: text(h.buyer_name, 200),
       brand: text(h.brand, 200),
       subject: text(h.subject, 300),
-      quotation_date: date(h.quotation_date, true),
-      received_at: date(h.received_at),
-      valid_until: date(h.valid_until),
+      quotation_date: quoteDate(h.quotation_date, true),
+      received_at: quoteDate(h.received_at),
+      valid_until: quoteDate(h.valid_until),
       currency,
       incoterm: text(h.incoterm || "FOB", 200),
       remarks: text(h.remarks ?? h.notes, 5000),
     },
     lines,
+    ...(value.pricing ? { pricing: normalizeQuotePolicy(value.pricing) } : {}),
+    evidence: [...new Set<number>((Array.isArray(value.evidence) ? value.evidence : [])
+      .map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b),
     requires_review: !!value.requires_review,
     source_note: text(value.source_note, 1000),
   };
@@ -178,8 +223,7 @@ export function assertQuoteReady(d: QuoteDocument) {
   if (
     d.lines.some(
       (l) =>
-        l.offer_price == null ||
-        l.offer_price <= 0 ||
+        (!(l.tiers.length && l.offer_price == null) && (l.offer_price == null || l.offer_price <= 0)) ||
         l.tiers.some((t) => t.offer_price == null || t.offer_price <= 0),
     )
   )
@@ -202,14 +246,19 @@ export function commercialQuote(
     status,
     lines: d.lines.map((l) => ({
       style_no: l.style_no,
+      buyer_item_no: l.buyer_item_no || "",
+      spec: l.spec || "",
+      image_url: l.image_url || "",
       description: l.description,
       qty: l.qty,
       unit: l.unit,
-      offer_price: l.offer_price!,
-      amount: Math.round(l.qty * l.offer_price! * 100) / 100,
+      offer_price: l.offer_price,
+      amount: Math.round(l.qty * (l.offer_price ?? 0) * 100) / 100,
       remarks: l.remarks,
       tiers: l.tiers.map((t) => ({
         qty: t.qty,
+        pcs_per_pkg: t.pcs_per_pkg,
+        pack_contents: t.pack_contents,
         offer_price: t.offer_price,
         ship_from: t.ship_from,
         remarks: t.remarks,

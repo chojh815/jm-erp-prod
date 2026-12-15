@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET(_: Request, { params }: { params: { id: string } }) {
   try {
     const actor = await redActor();
+    const readOnly = process.env.RED_QUOTATIONS_READ_ONLY === "1";
     const [q, v] = await Promise.all([
       db.from("red_quotations").select("*").eq("id", params.id).maybeSingle(),
       db
@@ -28,9 +29,9 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
           ...r,
           version_key: "v" + r.version_no,
         })),
-        canPurge: actor.permissions.includes("dev.costings.delete"),
-        canEdit: actor.permissions.includes("dev.costings.edit"),
-        canCreate: actor.permissions.includes("dev.costings.create"),
+        canPurge: !readOnly && actor.permissions.includes("dev.costings.delete"),
+        canEdit: !readOnly && actor.permissions.includes("dev.costings.edit"),
+        canCreate: !readOnly && actor.permissions.includes("dev.costings.create"),
       },
     });
   } catch (e) {

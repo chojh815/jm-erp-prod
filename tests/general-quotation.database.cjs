@@ -240,6 +240,87 @@ insert into quotation_headers(id,quotation_no,status,buyer_name,subject) values(
   await assert.rejects(call("create", null, null, null, malformed));
   assert.equal(await counts(), n);
   checks++;
+  const unifiedSql = fs.readFileSync(path.join(__dirname, "../supabase/migrations/20261216000100_unify_quotations.sql"), "utf8");
+  await db.exec("create table red_quotations(id int primary key); insert into red_quotations values (1);");
+  await db.exec(unifiedSql);
+  await db.exec(unifiedSql);
+  for (const [unit, offer, target, warning] of [
+    [11.70, 2.85, 2.70, null], [10.692, 2.31, 2.47, "yellow"],
+    [10.022, 2.05, 2.32, "red"], [4.53, 1.04, 1.05, "yellow"],
+  ]) {
+    const calculated = (await row("select quotation_price_metrics($1,$2,$3) as metrics", [
+      JSON.stringify({ unit, currency: "CNY" }), JSON.stringify({ offer_price: offer }),
+      JSON.stringify({ fx: 6.5, target: 1.5, floor: 1.35 }),
+    ])).metrics;
+    assert.equal(calculated.target, target);
+    assert.equal(calculated.warning, warning);
+  }
+  const original = document();
+  original.header.buyer_id = "66666666-6666-4666-8666-666666666666";
+  original.lines[0].id = "77777777-7777-4777-8777-777777777777";
+  original.lines[0].offer_price = null;
+  original.lines[0].cost = { source: "direct", currency: "CNY", unit: 4.53, packaging: "excluded" };
+  original.lines[0].tiers = [{ qty: 1000, pcs_per_pkg: 1, offer_price: 1.04 }];
+  original.pricing = { fx: 6.5, target: 1.5, floor: 1.35 };
+  original.evidence = [1];
+  const fresh = await call("create", null, null, null, original);
+  const current = async (action, version, revision, input, note = "") =>
+    (await row("select quotation_write_current($1,$2,$3,$4,null,$5,$6,$7) r",
+      [action, fresh.quotation_id, version, revision, A, note, input ? JSON.stringify(input) : null])).r;
+  const evidence = (file, hide = null) => row("select quotation_evidence_write($1,$2,$3,$4) n",
+    [fresh.quotation_id, A, file ? JSON.stringify(file) : null, hide]);
+  const fileData = { path: "unique-original.xlsx", name: "Development RMB.xlsx", size: 500, received_date: "2026-12-15", sender: "Development", memo: "Original" };
+  await assert.rejects(current("sent", fresh.version_id, 1, { date: "2026-12-16", method: "EMAIL" }), /원가표/);
+  assert.equal((await evidence(fileData)).n, 1);
+  assert.equal((await evidence(fileData)).n, 1);
+  assert.equal((await evidence({ ...fileData, path: "second-original.xlsx" })).n, 2);
+  await assert.rejects(current("sent", fresh.version_id, 1, null), /발송일/);
+  await db.exec("set role service_role");
+  const dispatched = await current("sent", fresh.version_id, 1, { date: "2026-12-16", method: "WECHAT" });
+  assert.equal(dispatched.status, "SENT");
+  const saved = (await row("select document from quotation_versions where id=$1", [fresh.version_id])).document;
+  assert.deepEqual(saved.evidence, [1]);
+  assert.deepEqual(saved.dispatch, { date: "2026-12-16", method: "WECHAT" });
+  assert.equal(saved.lines[0].tiers[0].metrics.target, 1.05);
+  assert.equal(saved.lines[0].tiers[0].metrics.warning, "yellow");
+  assert.equal((await row("select offer_price,unit from quotation_offer_prices where quotation_id=$1", [fresh.quotation_id])).unit, "pkg");
+  const next = await current("revise", fresh.version_id, 1, null, "Buyer requested another pack");
+  const copied = (await row("select document from quotation_versions where id=$1", [next.version_id])).document;
+  assert.equal(copied.dispatch, undefined);
+  assert.equal(copied.lines[0].tiers[0].offer_price, 1.04);
+  await assert.rejects(current("revise", fresh.version_id, 1, null, "stale source"), /최근 Rev/);
+  await assert.rejects(db.query("delete from quotation_cost_evidence where quotation_id=$1", [fresh.quotation_id]), /permission denied/);
+  assert.equal((await evidence(null, 1)).n, 1);
+  await assert.rejects(current("sent", next.version_id, 1, { date: "2026-12-17", method: "EMAIL" }), /원가표/);
+  assert.deepEqual((await row("select document->'evidence' as evidence from quotation_versions where id=$1", [fresh.version_id])).evidence, [1]);
+  await db.exec("reset role; update quotation_rollout set red_read_only=true;");
+  await assert.rejects(db.exec("update red_quotations set id=2 where id=1"), /조회 전용/);
+  await db.exec("update quotation_rollout set red_read_only=false; update red_quotations set id=2 where id=1;");
+  assert.equal((await row("select id from red_quotations")).id, 2);
+  await db.exec("set role authenticated");
+  await assert.rejects(db.exec("select * from quotation_cost_evidence"), /permission denied/);
+  await assert.rejects(db.exec("select * from quotation_offer_prices"), /permission denied/);
+  await db.exec("reset role");
+  const backup = await db.dumpDataDir("gzip");
+  const restored = new PGlite({ loadDataDir: backup });
+  try {
+    const restoredFile = (await restored.query(
+      "select file_no,file_path,sender,hidden_at from quotation_cost_evidence where quotation_id=$1 order by file_no",
+      [fresh.quotation_id],
+    )).rows;
+    assert.deepEqual(restoredFile.map((file) => file.file_no), [1, 2]);
+    assert.equal(restoredFile[0].file_path, fileData.path);
+    assert.equal(restoredFile[0].sender, fileData.sender);
+    assert.ok(restoredFile[0].hidden_at);
+    const restoredDispatch = (await restored.query(
+      "select document->'dispatch' as dispatch,document->'evidence' as evidence from quotation_versions where id=$1",
+      [fresh.version_id],
+    )).rows[0];
+    assert.deepEqual(restoredDispatch, { dispatch: saved.dispatch, evidence: [1] });
+  } finally {
+    await restored.close();
+  }
+  console.log("Unified quotation checks passed: evidence order, immutable originals, explicit dispatch, frozen price, revision copy, READ ONLY rollback, permissions.");
   console.log(
     JSON.stringify({
       passed: checks,

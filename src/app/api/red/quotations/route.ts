@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const actor = await redActor();
+    const readOnly = process.env.RED_QUOTATIONS_READ_ONLY === "1";
     const archived = new URL(req.url).searchParams.get("archived") === "1";
     let query = db
       .from("red_quotations")
@@ -25,11 +26,11 @@ export async function GET(req: Request) {
     if (result.error) throw result.error;
     return redJson({
       data: result.data || [],
-      purgeCleanupPending: actor.permissions.includes("dev.costings.delete")
+      purgeCleanupPending: !readOnly && actor.permissions.includes("dev.costings.delete")
         ? await pendingPurgeCleanups(actor.user.id)
         : [],
-      canCreate: actor.permissions.includes("dev.costings.create"),
-      canArchive: actor.permissions.includes("dev.costings.delete"),
+      canCreate: !readOnly && actor.permissions.includes("dev.costings.create"),
+      canArchive: !readOnly && actor.permissions.includes("dev.costings.delete"),
     });
   } catch (e) {
     return redFailure(e);

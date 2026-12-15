@@ -186,6 +186,7 @@ const rules = load("src/lib/generalQuoteRules.ts"),
   excel = load("src/app/api/quotations/[id]/excel/route.ts"),
   pdf = load("src/app/quotations/[id]/pdf/page.tsx"),
   files = load("src/app/api/quotations/[id]/files/route.ts"),
+  evidence = load("src/app/api/quotations/[id]/cost-evidence/route.ts"),
   list = load("src/app/api/quotations/list/route.ts"),
   remove = load("src/app/api/quotations/delete/route.ts"),
   bootstrap = load("src/app/api/quotations/bootstrap/route.ts");
@@ -748,4 +749,49 @@ test("all missing compatibility routes exist and reject anonymous access", async
     assert.equal((await r.GET(new Request("http://test"), ctx)).status, 401);
   }
   assert.equal(queries.length, 0);
+});
+
+test("development cost evidence signs a private non-upsert upload and finalizes original file metadata", async () => {
+  fixture();
+  const file = { name: "Factory RMB.xlsx", size: 23000000 };
+  const signed = await evidence.POST(req({ action: "sign", file }), ctx);
+  assert.equal(signed.status, 200);
+  assert.equal(signed.body.bucket, "quotation-cost-evidence");
+  assert.equal(storageCalls[0].opts.upsert, false);
+  const payload = {
+    action: "finalize", file: { ...file, path: signed.body.path },
+    received_date: "2026-12-15", sender: "Development", memo: "Factory cost",
+  };
+  assert.equal((await evidence.POST(req(payload), ctx)).status, 400);
+  objects.push({ path: signed.body.path, size: file.size });
+  assert.equal((await evidence.POST(req(payload), ctx)).status, 200);
+  assert.equal(rpcs[0].name, "quotation_evidence_write");
+  assert.deepEqual(rpcs[0].args.p_file, {
+    ...file, path: signed.body.path, received_date: "2026-12-15", sender: "Development", memo: "Factory cost",
+  });
+});
+
+test("development cost evidence download checks quote ownership and view permission", async () => {
+  fixture();
+  tables.quotation_cost_evidence = [{ quotation_id: Q, file_no: 1, file_name: "Private original.xlsx", file_path: "p/original.xlsx" }];
+  const download = new Request("http://test?download=1");
+  assert.equal((await evidence.GET(download, { params: { id: B } })).status, 404);
+  assert.equal((await evidence.GET(download, ctx)).status, 307);
+  assert.equal(storageCalls[0].opts.download, "Private original.xlsx");
+  actor.permissions = [];
+  assert.equal((await evidence.GET(download, ctx)).status, 403);
+  assert.equal(storageCalls.length, 1);
+});
+
+test("commercial outputs omit cost evidence and only the explicit dispatch action records a sent date and method", async () => {
+  fixture();
+  tables.quotation_versions[0].document.evidence = [1];
+  tables.quotation_versions[0].document.lines[0].cost = { source: "direct", currency: "CNY", unit: 11.7, packaging: "excluded" };
+  const html = renderToStaticMarkup(await pdf.default({ params: { id: Q }, searchParams: { version_id: V } }));
+  assert.doesNotMatch(html, /cost_evidence|Factory RMB|11\.7/);
+  assert.equal(rpcs.length, 0);
+  assert.equal((await route.POST(req({ action: "sent", version_id: V, revision: 4 }), ctx)).status, 400);
+  assert.equal((await route.POST(req({ action: "sent", version_id: V, revision: 4, date: "2026-12-16", method: "WECHAT" }), ctx)).status, 200);
+  assert.equal(rpcs[0].name, "quotation_write_current");
+  assert.deepEqual(rpcs[0].args.p_file, { date: "2026-12-16", method: "WECHAT" });
 });

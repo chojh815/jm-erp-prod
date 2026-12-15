@@ -85,6 +85,7 @@ export async function GET() {
       buyers,
       canCreate: actor.permissions.includes("dev.costings.create"),
       canEdit: actor.permissions.includes("dev.costings.edit"),
+      canManagePricing: actor.role === "admin" && actor.permissions.includes("dev.costings.edit"),
     });
   } catch (e: any) {
     return quoteFailure(e);

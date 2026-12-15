@@ -29,7 +29,15 @@ export async function pendingPurgeCleanups(actorId: string) {
 }
 export async function purgePreview(id: string) {
   if (!UUID.test(id)) throw new QuoteError("견적 ID를 확인해 주세요.");
+  await requireNoEvidence(id);
   return checkDb(await db.rpc("quotation_purge_preview", { p_quote: id }));
+}
+async function requireNoEvidence(id: string) {
+  const result = await db.from("quotation_cost_evidence").select("file_no").eq("quotation_id", id).limit(1);
+  // The previous app/database revision did not have quotation-level evidence.
+  if (["42P01", "PGRST205"].includes(result.error?.code || "")) return;
+  if (checkDb(result)?.length)
+    throw new QuoteError("개발실 원가표가 첨부된 견적은 삭제할 수 없습니다. 견적을 보관해 주세요.", 409);
 }
 export async function cleanPurgedQuoteFiles(id: string, actorId: string) {
   const claim = checkDb(
@@ -95,6 +103,7 @@ export async function purgeTestQuote(id: string, body: any) {
     throw new QuoteError(
       "경고 내용을 확인하고 견적번호를 정확히 입력해 주세요.",
     );
+  await requireNoEvidence(id);
   const result = checkDb(
     await db.rpc("quotation_purge_commit", {
       p_quote: id,

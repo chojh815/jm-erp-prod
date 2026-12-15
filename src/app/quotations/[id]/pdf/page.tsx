@@ -63,9 +63,11 @@ export default async function QuotationPdf({
                 <tr>
                   <td className="border p-2">
                     <strong>{l.style_no}</strong>
+                    {l.buyer_item_no && <div>{l.buyer_item_no}</div>}
                     <div>{l.description}</div>
+                    {l.spec && <div>{l.spec}</div>}
                     <div>{l.remarks}</div>
-                    {s.files
+                    {l.image_url ? <img alt={l.style_no} className="mt-2 max-h-24 max-w-32 object-contain" src={l.image_url} /> : s.files
                       .filter(
                         (f: any) =>
                           f.quotation_line_id === s.document.lines[i].id &&
@@ -91,16 +93,17 @@ export default async function QuotationPdf({
                   <td className="border p-2">
                     {l.qty} {l.unit}
                   </td>
-                  <td className="border p-2">{String(l.offer_price)}</td>
-                  <td className="border p-2">{l.amount.toFixed(2)}</td>
+                  <td className="border p-2">{l.offer_price ?? "—"}</td>
+                  <td className="border p-2">{l.offer_price == null ? "—" : l.amount.toFixed(2)}</td>
                 </tr>
                 {l.tiers.map((t, j) => (
                   <tr key={j}>
                     <td className="border p-2">
-                      MOQ · {t.ship_from} · {t.remarks}
+                      MOQ {t.pcs_per_pkg ? "· " + t.pcs_per_pkg + " PCS/PKG " + (t.pack_contents || "") : ""}
+                      {t.ship_from && " · " + t.ship_from}{t.remarks && " · " + t.remarks}
                     </td>
                     <td className="border p-2">
-                      {t.qty} {l.unit}
+                      {t.qty} {t.pcs_per_pkg ? "pkg" : l.unit}
                     </td>
                     <td className="border p-2">{String(t.offer_price)}</td>
                     <td className="border p-2">—</td>

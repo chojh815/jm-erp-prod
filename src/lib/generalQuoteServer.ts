@@ -5,10 +5,12 @@ import { randomUUID } from "node:crypto";
 import {
   QuoteError,
   normalizeQuote,
+  normalizeQuotePolicy,
   UUID,
   type QuoteDocument,
   type QuoteLine,
 } from "@/lib/generalQuoteRules";
+import { type QuoteCost } from "@/lib/quotePricing";
 export { db, QuoteError };
 export async function quoteActor(
   action: "view" | "edit" | "create" | "delete" = "view",
@@ -124,7 +126,7 @@ export async function readQuote(
     ) || [];
   const v = versionId
     ? versions.find((x: any) => x.id === versionId)
-    : versions.find((x: any) => x.status === "DRAFT") || versions[0];
+    : versions[0];
   if (!v)
     throw new QuoteError("견적 버전이 없습니다. DB 설정을 확인해 주세요.", 404);
   let document: QuoteDocument = v.document,
@@ -294,7 +296,7 @@ export async function writeQuote(
 ) {
   if ((id && !UUID.test(id)) || (versionId && !UUID.test(versionId)))
     throw new QuoteError("견적과 버전 ID를 확인해 주세요.");
-  const r = await db.rpc("quotation_write", {
+  const r = await db.rpc(["sent", "revise"].includes(action) ? "quotation_write_current" : "quotation_write", {
     p_action: action,
     p_quote: id,
     p_version: versionId,
@@ -317,6 +319,20 @@ export async function copyCosting(id: string): Promise<QuoteLine> {
       .maybeSingle(),
   );
   if (!c) throw new QuoteError("Costing이 없습니다.", 404);
+  const [materials, operations] = await Promise.all([
+    db.from("costing_material_lines").select("*").eq("costing_id", id),
+    db.from("costing_operation_lines").select("*").eq("costing_id", id),
+  ]);
+  const base = String(c.base_currency || c.default_currency || c.currency || "CNY").toUpperCase();
+  const local = value(c.total_cost_local);
+  const usd = value(c.total_cost_usd);
+  const cost: QuoteCost | undefined = local != null && local > 0 && (base === "USD" || base === "CNY")
+    ? { source: "costing", currency: base, unit: local, packaging: "unknown" }
+    : usd != null && usd > 0 ? { source: "costing", currency: "USD", unit: usd, packaging: "unknown" } : undefined;
+  if (cost) Object.assign(cost, {
+    source_id: id, source_updated_at: c.updated_at, copied_at: new Date().toISOString(),
+    details: { version: c.version, base_qty: c.base_qty, materials: (checkDb(materials) || []).filter((r: any) => !r.is_deleted), operations: (checkDb(operations) || []).filter((r: any) => !r.is_deleted) },
+  });
   return {
     id: randomUUID(),
     style_no: c.style_no || "",
@@ -327,33 +343,79 @@ export async function copyCosting(id: string): Promise<QuoteLine> {
     target_price: null,
     remarks: c.remarks || "",
     costing_id: c.id,
+    cost,
     internal: { costing_snapshot: c, copied_at: new Date().toISOString() },
     tiers: [],
   };
 }
+export async function copyDevelopment(style: string) {
+  const product = checkDb(await db.from("product_development_headers").select("*")
+    .eq("style_no", style.trim().toUpperCase()).eq("is_deleted", false).maybeSingle());
+  if (!product) throw new QuoteError("Product Development에서 스타일을 찾지 못했습니다.", 404);
+  const [materials, operations] = await Promise.all([
+    db.from("product_development_materials").select("*").eq("product_id", product.id),
+    db.from("product_development_operations").select("*").eq("product_id", product.id),
+  ]);
+  const rows = [...(checkDb(materials) || []), ...(checkDb(operations) || [])].filter((r: any) => !r.is_deleted);
+  if (!rows.length) throw new QuoteError("등록된 자재·공정 원가가 없습니다.", 409);
+  const currency = product.currency || "CNY";
+  if (currency !== "CNY" && currency !== "USD") throw new QuoteError("CNY 또는 USD 원가를 확인해 주세요.");
+  const cost: QuoteCost = {
+    source: "development", currency, packaging: "unknown",
+    unit: Number(rows.reduce((sum, r) => sum + Number(r.qty || 0) * Number(r.unit_cost || 0), 0).toFixed(8)),
+    source_id: product.id, source_updated_at: product.updated_at, copied_at: new Date().toISOString(), details: rows,
+  };
+  const images = Array.isArray(product.image_urls) ? product.image_urls : [];
+  return { cost, image_url: typeof images[0] === "string" && /^https?:\/\//i.test(images[0]) ? images[0] : "", spec: product.size_text || "" };
+}
+export async function quotePolicy(buyerId?: string | null) {
+  const scopes = buyerId && UUID.test(buyerId) ? ["default", buyerId] : ["default"];
+  const rows = checkDb(await db.from("quotation_pricing_settings").select("scope,fx,target,floor").in("scope", scopes).eq("inherited", false)) || [];
+  return normalizeQuotePolicy(rows.find((r: any) => r.scope === buyerId) || rows.find((r: any) => r.scope === "default"));
+}
 export async function prepareQuote(value: any, current?: QuoteDocument) {
   const d = normalizeQuote(value);
+  const priorPolicy = current?.header.buyer_id === d.header.buyer_id ? current?.pricing : undefined;
+  const refreshPolicy = value.apply_pricing_defaults === true;
+  const defaults = priorPolicy && !refreshPolicy ? priorPolicy : await quotePolicy(d.header.buyer_id);
+  d.pricing = normalizeQuotePolicy({ ...defaults, fx: d.pricing?.fx ?? defaults.fx });
   for (const l of d.lines) {
     const prior = current?.lines.find((x) => x.id === l.id);
-    if (prior?.costing_id === l.costing_id) {
-      l.internal = prior.internal || {};
-    } else if (l.costing_id) {
-      const copy = await copyCosting(l.costing_id);
-      const expected = value.lines.find((x: any) => x.id === l.id)?.internal
-        ?.costing_snapshot;
-      if (
-        expected &&
-        (expected.updated_at !== copy.internal.costing_snapshot.updated_at ||
-          Number(expected.version) !==
-            Number(copy.internal.costing_snapshot.version))
-      )
-        throw new QuoteError(
-          "Costing이 변경되었습니다. 원가 버전을 다시 선택해 주세요.",
-          409,
-        );
+    const raw = value.lines.find((x: any) => x.id === l.id);
+    const request = raw?.cost_request;
+    l.image_url = prior?.image_url;
+    if (request?.source === "development") {
+      if (String(request.id).toUpperCase() !== l.style_no.toUpperCase())
+        throw new QuoteError("선택한 PD 원가와 스타일이 다릅니다.");
+      const copy = await copyDevelopment(l.style_no);
+      if (raw.cost?.source_updated_at !== copy.cost.source_updated_at)
+        throw new QuoteError("PD 원가를 다시 불러와 확인해 주세요.", 409);
+      l.cost = copy.cost;
+      l.image_url = copy.image_url;
+      l.spec ||= copy.spec;
+      l.costing_id = null;
+    } else if (request?.source === "costing" || (l.costing_id && l.costing_id !== prior?.costing_id)) {
+      const copy = await copyCosting(request?.id || l.costing_id!);
+      l.costing_id = copy.costing_id;
       l.internal = copy.internal;
-    } else if (prior) l.internal = prior.internal || {};
+      l.cost = copy.cost;
+      const expected = raw.internal?.costing_snapshot;
+      if (expected && (expected.updated_at !== copy.internal.costing_snapshot.updated_at ||
+        Number(expected.version) !== Number(copy.internal.costing_snapshot.version)))
+        throw new QuoteError("Costing이 변경되었습니다. 원가 버전을 다시 선택해 주세요.", 409);
+      if (raw.cost?.source_updated_at && raw.cost.source_updated_at !== copy.cost?.source_updated_at)
+        throw new QuoteError("Costing 원가를 다시 불러와 확인해 주세요.", 409);
+    } else if (prior) {
+      l.internal = prior.internal || {};
+      if (!l.cost && raw?.cost?.source === prior.cost?.source) l.cost = prior.cost;
+    }
+    if (l.cost && ["included", "excluded", "unknown"].includes(raw?.cost?.packaging))
+      l.cost = { ...l.cost, packaging: raw.cost.packaging };
+    if (l.tiers.some((t) => t.packaging_cost && l.cost?.packaging !== "excluded"))
+      throw new QuoteError("팩 포장비를 더하려면 기준 원가에서 포장이 제외되어 있어야 합니다.");
   }
+  if (d.evidence?.length && !current)
+    throw new QuoteError("견적을 먼저 저장한 뒤 원가표를 선택해 주세요.");
   return d;
 }
 export async function resolveBuyer(d: QuoteDocument) {
