@@ -271,7 +271,9 @@ export async function readQuote(
         .select("*")
         .eq("quotation_id", id)
         .eq("version_id", v.id)
-        .eq("is_deleted", false),
+        .eq("is_deleted", false)
+        .order("created_at")
+        .order("id"),
     ) || [];
   return {
     quotation: q,
@@ -348,6 +350,12 @@ export async function copyCosting(id: string): Promise<QuoteLine> {
     tiers: [],
   };
 }
+function developmentPhoto(images: unknown): string | undefined {
+  return Array.isArray(images) ? images.find(
+    (url): url is string => typeof url === "string" && /^https?:\/\//i.test(url),
+  ) : undefined;
+}
+
 export async function copyDevelopment(style: string) {
   const product = checkDb(await db.from("product_development_headers").select("*")
     .eq("style_no", style.trim().toUpperCase()).eq("is_deleted", false).maybeSingle());
@@ -365,8 +373,7 @@ export async function copyDevelopment(style: string) {
     unit: Number(rows.reduce((sum, r) => sum + Number(r.qty || 0) * Number(r.unit_cost || 0), 0).toFixed(8)),
     source_id: product.id, source_updated_at: product.updated_at, copied_at: new Date().toISOString(), details: rows,
   };
-  const images = Array.isArray(product.image_urls) ? product.image_urls : [];
-  return { cost, image_url: typeof images[0] === "string" && /^https?:\/\//i.test(images[0]) ? images[0] : "", spec: product.size_text || "" };
+  return { cost, image_url: developmentPhoto(product.image_urls) ?? "", spec: product.size_text || "" };
 }
 export async function quotePolicy(buyerId?: string | null) {
   const scopes = buyerId && UUID.test(buyerId) ? ["default", buyerId] : ["default"];
@@ -383,7 +390,8 @@ export async function prepareQuote(value: any, current?: QuoteDocument) {
     const prior = current?.lines.find((x) => x.id === l.id);
     const raw = value.lines.find((x: any) => x.id === l.id);
     const request = raw?.cost_request;
-    l.image_url = prior?.image_url;
+    l.image_url = prior?.style_no.trim().toUpperCase() === l.style_no.trim().toUpperCase()
+      ? prior.image_url : undefined;
     if (request?.source === "development") {
       if (String(request.id).toUpperCase() !== l.style_no.toUpperCase())
         throw new QuoteError("선택한 PD 원가와 스타일이 다릅니다.");
@@ -391,7 +399,7 @@ export async function prepareQuote(value: any, current?: QuoteDocument) {
       if (raw.cost?.source_updated_at !== copy.cost.source_updated_at)
         throw new QuoteError("PD 원가를 다시 불러와 확인해 주세요.", 409);
       l.cost = copy.cost;
-      l.image_url = copy.image_url;
+      l.image_url ||= copy.image_url || undefined;
       l.spec ||= copy.spec;
       l.costing_id = null;
     } else if (request?.source === "costing" || (l.costing_id && l.costing_id !== prior?.costing_id)) {
@@ -416,6 +424,21 @@ export async function prepareQuote(value: any, current?: QuoteDocument) {
   }
   if (d.evidence?.length && !current)
     throw new QuoteError("견적을 먼저 저장한 뒤 원가표를 선택해 주세요.");
+  const missing = d.lines.filter((line) => !line.image_url);
+  const styles = [...new Set(missing.map((line) => line.style_no.toUpperCase()))];
+  if (styles.length) {
+    const result = await db.from("product_development_headers").select("style_no,image_urls")
+      .in("style_no", styles).eq("is_deleted", false);
+    // A photo lookup is optional for manually entered or preview-only styles.
+    if (!result.error) {
+      const images = new Map<string, string>();
+      for (const product of result.data || []) {
+        const image = developmentPhoto(product.image_urls);
+        if (image) images.set(product.style_no, image);
+      }
+      for (const line of missing) line.image_url = images.get(line.style_no.toUpperCase());
+    }
+  }
   return d;
 }
 export async function resolveBuyer(d: QuoteDocument) {

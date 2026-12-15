@@ -4,6 +4,7 @@ import QuotationPurgeDialog from "./QuotationPurgeDialog";
 import { useRouter } from "next/navigation";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
+import { quotationAttachmentImageUrl, quotationLinePhoto } from "@/lib/quotationPhotos";
 import { DEFAULT_QUOTE_POLICY, packCost, quotePrice, sharedCostWarnings } from "@/lib/quotePricing";
 import { CostEvidence, PriceIndicator, compareQuotes, quoteRequest } from "./QuotePhaseOne";
 import {
@@ -798,10 +799,40 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
             ))}
           </div>
         </div>
-        {doc.lines.map((l, i) => (
+        {doc.lines.map((l, i) => {
+          const photo = quotationLinePhoto(l, data?.files || []);
+          const photoUrl = photo?.url || (photo?.file && id
+            ? quotationAttachmentImageUrl(id, version, photo.file.id) : "");
+          const savedLine = data?.revision > 0 && data.document.lines.some((entry: QuoteLine) => entry.id === l.id);
+          return (
           <section key={l.id} className="space-y-3 rounded border p-4">
-            <div className="flex justify-between">
-              <h2 className="font-medium">Line {i + 1}</h2>
+            <div className="flex justify-between gap-4">
+              <div className="flex items-center gap-3">
+                {photoUrl ? (
+                  <a href={photoUrl} target="_blank" rel="noreferrer" aria-label={l.style_no + " 제품 사진 확대"}
+                    className="block h-24 w-24 shrink-0 overflow-hidden rounded border bg-white">
+                    <img src={photoUrl} alt={l.style_no + " 제품 사진"} loading="lazy" className="h-full w-full object-contain" />
+                  </a>
+                ) : (
+                  <span className="grid h-24 w-24 shrink-0 place-items-center rounded border bg-muted/30 text-xs text-muted-foreground">사진 없음</span>
+                )}
+                <div className="space-y-1">
+                  <h2 className="font-medium">Line {i + 1}{l.style_no && " · " + l.style_no}</h2>
+                  {editable && !photoUrl && savedLine && (
+                    <label className="block max-w-56 text-xs">
+                      제품 사진 추가
+                      <input type="file" accept=".png,.jpg,.jpeg" disabled={busy || dirty}
+                        className="mt-1 block w-full" onChange={(event) => {
+                          void filesUpload(l, event.target.files);
+                          event.target.value = "";
+                        }} />
+                    </label>
+                  )}
+                  {editable && !photoUrl && !savedLine && (
+                    <p className="text-xs text-muted-foreground">견적 저장 후 사진을 추가할 수 있습니다.</p>
+                  )}
+                </div>
+              </div>
               <button
                 className="text-sm text-red-700"
                 onClick={() =>
@@ -832,16 +863,19 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                     step="any"
                     className={cls}
                     value={(l as any)[key] ?? ""}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const next = e.target.value;
                       change((d) => {
+                        if (key === "style_no" && d.lines[i].style_no.trim().toUpperCase() !== next.trim().toUpperCase())
+                          delete d.lines[i].image_url;
                         (d.lines[i] as any)[key] =
                           type === "number"
-                            ? e.target.value === ""
+                            ? next === ""
                               ? null
-                              : Number(e.target.value)
-                            : e.target.value;
-                      })
-                    }
+                              : Number(next)
+                            : next;
+                      });
+                    }}
                   />
                 </label>
               ))}
@@ -1008,7 +1042,8 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
               </button>
             </details>
           </section>
-        ))}
+          );
+        })}
         <button
           className="rounded border px-3 py-2 text-sm"
           onClick={() =>
