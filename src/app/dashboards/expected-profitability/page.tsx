@@ -535,7 +535,7 @@ export default function ExpectedProfitabilityPage() {
 
         <Card>
           <CardHeader><CardTitle>Filters</CardTitle></CardHeader>
-          <CardContent className="grid gap-3 md:grid-cols-4 xl:grid-cols-8">
+          <CardContent className="grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
             <div>
               <Label>Search</Label>
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="PO / Style / Buyer" />
@@ -624,8 +624,8 @@ export default function ExpectedProfitabilityPage() {
               <div className="mt-1 text-[11px] text-muted-foreground">{monthlyFx ? plannedFxLabel(monthlyFx, "VND") : "—"}</div>
             </div>
             <div>
-              <Label>FX Effective Month</Label>
-              <Input type="month" value={fxMonth} onChange={(e) => setFxMonth(e.target.value)} />
+              <Label htmlFor="expected-fx-month">FX Effective Month</Label>
+              <Input id="expected-fx-month" type="month" value={fxMonth} onChange={(e) => setFxMonth(e.target.value)} />
             </div>
             <div className="flex items-end">
               <button
@@ -651,7 +651,7 @@ export default function ExpectedProfitabilityPage() {
               </button>
             </div>
 
-            <div className="xl:col-span-8 flex gap-2">
+            <div className="col-span-full flex flex-wrap gap-2">
               <Button onClick={() => void load()} disabled={loading}>{loading ? "Loading..." : "Search"}</Button>
               <Button variant="outline" onClick={() => void saveMonthlyFx()} disabled={savingFx || !canManageFx}>
                 {savingFx ? "Saving FX..." : "Save Monthly FX"}
