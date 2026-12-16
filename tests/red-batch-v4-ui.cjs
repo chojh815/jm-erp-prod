@@ -96,25 +96,20 @@ async function mount() {
   return r;
 }
 
-test("new batch form previews ISO week 53, run 2 and saves label version zero", async () => {
+const box = (r, label) => r.root.findByProps({ "aria-label": label });
+const toggle = async (r, label) =>
+  act(async () => box(r, label).props.onChange());
+test("no batch without PO and selected SKU", async () => {
   const posts = network();
   const r = await mount();
-  assert.equal(input(r, "label-type").props.value, "");
-  await act(async () =>
-    input(r, "manual-entry").props.onChange({ target: { checked: true } }),
-  );
-  await change(r, "manufacturing-origin", "CN");
-  await change(r, "sku", "ASSORT-1");
   await change(r, "start-date", "2027-01-01");
+  await change(r, "manufacturing-origin", "CN");
   await change(r, "label-type", "M");
   await change(r, "run", "2");
   assert.ok(JSON.stringify(r.toJSON()).includes("QZ53NM0"));
   await act(async () => r.root.findAllByType("form")[0].props.onSubmit(event));
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0].run_no, 2);
-  assert.equal(posts[0].version, 0);
-  assert.equal(posts[0].source_id, null);
-  await act(async () => r.unmount());
+  assert.equal(posts.length, 0);
+  r.unmount();
 });
 test("revision action locks production identity and saves a source-linked label revision", async () => {
   const posts = network([row]);
@@ -133,9 +128,9 @@ test("revision action locks production identity and saves a source-linked label 
 test("missing schema disables saving while old batch history stays visible", async () => {
   network([{ ...row, guideline_version: "legacy", sku_code: undefined }], true);
   const r = await mount();
-  await change(r, "sku", "ASSORT-1");
+
   await change(r, "label-type", "M");
-  assert.ok(button(r, "생산 배치 저장 (라벨 버전 0)").props.disabled);
+  assert.ok(button(r, "선택한 0개 SKU 생산 배치 저장").props.disabled);
   assert.equal(button(r, "라벨 수정"), undefined);
   assert.ok(JSON.stringify(r.toJSON()).includes(row.batch_code));
   r.unmount();
@@ -156,7 +151,7 @@ const waitPicker = async () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
   });
-test("selecting a PO and item auto fills SKU and PO, and sends selection ids on save", async () => {
+test("exact PO search, select all, clear all, individual toggles and single bulk submission", async () => {
   const posts = [];
   global.fetch = async (url, init) => {
     if (init?.method === "POST") {
@@ -176,6 +171,7 @@ test("selecting a PO and item auto fills SKU and PO, and sends selection ids on 
                 upc: "649674165419",
                 color: "Assort",
               },
+              { id: Q, sku_code: "HZ118", buyer_style_no: "HZ118" },
             ],
           })
         : response({
@@ -193,17 +189,22 @@ test("selecting a PO and item auto fills SKU and PO, and sends selection ids on 
     return response({ rows: [] });
   };
   const r = await mount();
+  await act(async () =>
+    r.root
+      .findAllByType("input")
+      .find((x) => x.props.id?.endsWith("-search"))
+      .props.onChange({ target: { value: "4500162462" } }),
+  );
   await waitPicker();
-  await act(async () =>
-    findSelect(r, "-po").props.onChange({ target: { value: PO } }),
-  );
-  assert.equal(input(r, "sku").props.value, "");
-  await act(async () =>
-    findSelect(r, "-line").props.onChange({ target: { value: LINE } }),
-  );
-  assert.equal(input(r, "sku").props.value, "649674165419");
+  await toggle(r, "전체 선택");
+  assert.ok(box(r, "HZ118 선택").props.checked);
+  await toggle(r, "전체 선택");
+  assert.equal(box(r, "HZ110 선택").props.checked, false);
+  await toggle(r, "HZ118 선택");
+  assert.equal(box(r, "전체 선택").props.checked, false);
+  await toggle(r, "HZ110 선택");
+  assert.ok(box(r, "전체 선택").props.checked);
   assert.equal(input(r, "po").props.value, "4500162462");
-  assert.ok(input(r, "sku").props.readOnly);
   assert.equal(input(r, "vendor").props.value, "Q");
   assert.ok(input(r, "vendor").props.readOnly);
   assert.ok(input(r, "manufacturing-origin").props.disabled);
@@ -211,7 +212,11 @@ test("selecting a PO and item auto fills SKU and PO, and sends selection ids on 
   await change(r, "label-type", "M");
   await act(async () => r.root.findAllByType("form")[0].props.onSubmit(event));
   assert.equal(posts[0].po_id, PO);
-  assert.equal(posts[0].po_line_id, LINE);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(
+    posts[0].items.map((i) => i.id),
+    [Q, LINE],
+  );
   assert.equal(posts[0].version, 0);
   await act(async () => r.unmount());
 });
@@ -252,26 +257,14 @@ test("changing PO clears the previous SKU and ignores an older in-flight item re
     findSelect(r, "-po").props.onChange({ target: { value: SECOND } }),
   );
   await act(async () => resolveOld());
-  const options = findSelect(r, "-line").findAllByType("option");
-  assert.equal(
-    options.some((option) => option.props.value === LINE),
-    false,
-  );
-  assert.equal(input(r, "sku").props.value, "");
-  await act(async () =>
-    findSelect(r, "-line").props.onChange({ target: { value: SECOND } }),
-  );
-  assert.equal(input(r, "sku").props.value, "NEW");
+  assert.ok(!JSON.stringify(r.toJSON()).includes("OLD"));
+  await toggle(r, "NEW 선택");
   assert.equal(input(r, "po").props.value, "PO-2");
   await act(async () => r.unmount());
 });
 test("manual manufacturing selection changes the first letter from China Q to Vietnam J", async () => {
   network();
   const r = await mount();
-  await act(async () =>
-    input(r, "manual-entry").props.onChange({ target: { checked: true } }),
-  );
-  await change(r, "sku", "ASSORT-1");
   await change(r, "start-date", "2026-11-19");
   await change(r, "label-type", "M");
   await change(r, "manufacturing-origin", "CN");
@@ -311,7 +304,7 @@ test("Vietnam PO automatically selects JM Vietnam and vendor J", async () => {
   assert.equal(input(r, "vendor").props.value, "J");
   await act(async () => r.unmount());
 });
-test("PO filters default to pending, reload with unbatched scope and clear the selected item", async () => {
+test("PO filters default to all, reload with unbatched scope and clear the selected item", async () => {
   const requests = [];
   global.fetch = async (url) => {
     if (!url.includes("/options?")) return response({ rows: [] });
@@ -338,18 +331,15 @@ test("PO filters default to pending, reload with unbatched scope and clear the s
   };
   const r = await mount();
   await waitPicker();
-  assert.equal(requests[0].get("scope"), "pending");
+  assert.equal(requests[0].get("scope"), "all");
   await act(async () =>
     findSelect(r, "-po").props.onChange({ target: { value: PO } }),
   );
-  await act(async () =>
-    findSelect(r, "-line").props.onChange({ target: { value: LINE } }),
-  );
-  assert.equal(input(r, "sku").props.value, "649674165419");
+  await toggle(r, "HZ110 선택");
   await act(async () =>
     findSelect(r, "-scope").props.onChange({ target: { value: "unbatched" } }),
   );
-  assert.equal(input(r, "sku").props.value, "");
+  assert.ok(!JSON.stringify(r.toJSON()).includes("HZ110"));
   assert.equal(input(r, "po").props.value, "");
   await waitPicker();
   assert.equal(requests.at(-1).get("scope"), "unbatched");

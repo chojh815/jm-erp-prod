@@ -229,6 +229,9 @@ const route = load("src/app/api/production-batches/route.ts", {
   "@/lib/redBatchVendors": vendors,
 });
 const payload = (overrides = {}) => ({
+  po_no: "PO-1",
+  po_id: Q,
+  po_line_id: U,
   sku_code: " abc-100 ",
   mfg_date: "2026-11-19",
   vendor_initial: vendors.redBatchManufacturer("CN").vendorInitial,
@@ -299,13 +302,14 @@ test("new production sends explicit run and original label version with authenti
   fixture();
   const r = await route.POST(req(payload({ actor_id: Q })));
   assert.equal(r.status, 200);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].name, "create_kiss_batch_v4");
-  assert.equal(calls[0].args.p_actor, U);
-  assert.equal(calls[0].args.p_sku, "ABC-100");
-  assert.equal(calls[0].args.p_run, 1);
-  assert.equal(calls[0].args.p_version, 0);
-  assert.equal(calls[0].args.p_source, null);
+  const writes = calls.filter((c) => c.name);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].name, "create_kiss_batch_v4");
+  assert.equal(calls.at(-1).args.p_actor, U);
+  assert.equal(calls.at(-1).args.p_sku, "ABC-100");
+  assert.equal(calls.at(-1).args.p_run, 1);
+  assert.equal(calls.at(-1).args.p_version, 0);
+  assert.equal(calls.at(-1).args.p_source, null);
 });
 test("stale clients and invalid batch inputs fail before any database write", async () => {
   fixture();
@@ -330,12 +334,18 @@ test("label revision carries its source and never falls back to a new production
   fixture();
   rpcResult = { data: { id: Q, batch_code: "JZ47DM1" } };
   assert.equal(
-    (await route.POST(req(payload({ version: 1, source_id: Q })))).status,
+    (
+      await route.POST(
+        req(
+          payload({ version: 1, source_id: Q, po_id: null, po_line_id: null }),
+        ),
+      )
+    ).status,
     200,
   );
-  assert.equal(calls[0].args.p_source, Q);
-  assert.equal(calls[0].args.p_version, 1);
-  assert.equal(calls[0].args.p_run, 1);
+  assert.equal(calls.at(-1).args.p_source, Q);
+  assert.equal(calls.at(-1).args.p_version, 1);
+  assert.equal(calls.at(-1).args.p_run, 1);
 });
 test("duplicates and revision conflicts report a conflict without silently changing the printed code", async () => {
   fixture();
@@ -343,7 +353,10 @@ test("duplicates and revision conflicts report a conflict without silently chang
     rpcResult = { error: { code, message: "Conflict" } };
     assert.equal((await route.POST(req(payload()))).status, 409);
   }
-  assert.equal(calls.length, 2);
+  assert.equal(
+    calls.filter((c) => c.name === "create_kiss_batch_v4").length,
+    2,
+  );
 });
 test("legacy list remains readable before database setup and legacy permissions are honored", async () => {
   fixture();
@@ -526,7 +539,14 @@ test("incomplete or invalid selection ids cannot fall through to a manual batch"
     { po_line_id: U },
     { po_id: "bad", po_line_id: U },
   ])
-    assert.equal((await route.POST(req(payload(extra)))).status, 400);
+    assert.equal(
+      (
+        await route.POST(
+          req(payload({ po_id: null, po_line_id: null, ...extra })),
+        )
+      ).status,
+      400,
+    );
   assert.equal(
     calls.some((call) => call.name === "create_kiss_batch_v4"),
     false,
@@ -702,4 +722,33 @@ test("manual input cannot associate RED batches with another buyer or a cancelle
       false,
     );
   }
+});
+
+test("bulk creation validates the entire PO and writes once per distinct SKU", async () => {
+  fixture();
+  tables.po_lines.push({ id: Q, po_header_id: Q, buyer_style_no: "MK02" });
+  const items = [
+    { id: U, sku_code: "ABC-100" },
+    { id: Q, sku_code: "MK02" },
+  ];
+  const bulk = (extra) =>
+    route.POST(
+      req(payload({ po_line_id: null, sku_code: undefined, items, ...extra })),
+    );
+  for (const extra of [
+    { items: [] },
+    { po_id: null },
+    { items: [items[0], { id: Q, sku_code: "STALE" }] },
+    { items: [{ id: "other" }] },
+  ]) {
+    assert.ok((await bulk(extra)).status >= 400);
+  }
+  assert.ok(!calls.some((c) => c.name === "create_kiss_batches_v4"));
+  rpcResult = { data: [{ id: U }, { id: Q }] };
+  assert.equal((await bulk({ items: [...items, items[0]] })).body.count, 2);
+  const writes = calls.filter((c) => c.name === "create_kiss_batches_v4");
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].args.p_skus, ["ABC-100", "MK02"]);
+  rpcResult = { error: { code: "23505", details: "MK02" } };
+  assert.match((await bulk({})).body.message, /MK02/);
 });

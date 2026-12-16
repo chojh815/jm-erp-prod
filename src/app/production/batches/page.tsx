@@ -6,6 +6,7 @@ import {
   redBatchManufacturer,
   redBatchManufacturerFromPo,
 } from "@/lib/redBatchVendors";
+import type { RedBatchPoLine } from "@/lib/redBatchOrders";
 import RedBatchPoPicker from "@/components/production/RedBatchPoPicker";
 import { redBatchDetails } from "@/lib/redBatchCode";
 import { Button } from "@/components/ui/button";
@@ -48,10 +49,12 @@ export default function ProductionBatchesPage() {
   const [run, setRun] = React.useState(1);
   const [type, setType] = React.useState("");
   const [po, setPo] = React.useState("");
-  const [manual, setManual] = React.useState(false);
+  const [selected, setSelected] = React.useState<RedBatchPoLine[]>([]);
+  const skuCount = new Set(selected.map((line) => line.sku_code)).size;
+  const [savedCount, setSavedCount] = React.useState(0);
   const [pickerRevision, setPickerRevision] = React.useState(0);
   const [poId, setPoId] = React.useState<string | null>(null);
-  const [lineId, setLineId] = React.useState<string | null>(null);
+
   const [source, setSource] = React.useState<BatchRow | null>(null);
   const [rows, setRows] = React.useState<BatchRow[]>([]);
   const [setupRequired, setSetupRequired] = React.useState(false);
@@ -111,7 +114,7 @@ export default function ProductionBatchesPage() {
   function revise(row: BatchRow) {
     setSource(row);
     setPoId(null);
-    setLineId(null);
+    setSelected([]);
     setSku(row.sku_code || "");
     setDate(row.mfg_date);
     setVendor(row.vendor_initial || "");
@@ -129,9 +132,9 @@ export default function ProductionBatchesPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   function refreshPoPicker() {
-    if (source || manual) return;
+    if (source) return;
     setPoId(null);
-    setLineId(null);
+    setSelected([]);
     setSku("");
     setPo("");
     setManufacturingOrigin("");
@@ -144,8 +147,7 @@ export default function ProductionBatchesPage() {
     if (
       submitting.current ||
       !preview ||
-      !sku.trim() ||
-      (!source && !manual && (!poId || !lineId))
+      (source ? !sku.trim() : !poId || !skuCount)
     )
       return;
     submitting.current = true;
@@ -157,7 +159,7 @@ export default function ProductionBatchesPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sku_code: sku,
+          sku_code: source ? sku : undefined,
           mfg_date: date,
           vendor_initial: vendor,
           manufacturing_origin: manufacturingOrigin,
@@ -165,12 +167,15 @@ export default function ProductionBatchesPage() {
           label_type: type,
           version,
           po_no: po,
-          po_id: !source && !manual ? poId : undefined,
-          po_line_id: !source && !manual ? lineId : undefined,
+          po_id: source ? undefined : poId,
+          items: source
+            ? undefined
+            : selected.map(({ id, sku_code }) => ({ id, sku_code })),
           source_id: source?.id || null,
         }),
       });
       setSaved(data.row);
+      setSavedCount(data.count ?? 1);
       refreshPoPicker();
       // Advance the revision form to the newly saved version.
       if (source) setSource(data.row);
@@ -278,14 +283,12 @@ export default function ProductionBatchesPage() {
               onClick={() => {
                 setSource(null);
                 setPoId(null);
-                setLineId(null);
-                if (!manual) {
-                  setManufacturingOrigin("");
-                  setPoManufacturingOrigin("");
-                  setVendor("");
-                  setSku("");
-                  setPo("");
-                }
+                setSelected([]);
+                setManufacturingOrigin("");
+                setPoManufacturingOrigin("");
+                setVendor("");
+                setSku("");
+                setPo("");
                 setSaved(null);
                 setError("");
               }}
@@ -301,54 +304,27 @@ export default function ProductionBatchesPage() {
           </p>
         )}
         {!source && (
-          <>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                id="manual-entry"
-                type="checkbox"
-                checked={manual}
-                disabled={busy}
-                onChange={(e) => {
-                  setManual(e.target.checked);
-                  setPoManufacturingOrigin("");
-                  setPoId(null);
-                  setLineId(null);
-                  if (!e.target.checked) {
-                    setManufacturingOrigin("");
-                    setPoManufacturingOrigin("");
-                    setVendor("");
-                    setSku("");
-                    setPo("");
-                  }
-                }}
-              />
-              SKU·PO 직접 입력
-            </label>
-            {!manual && (
-              <RedBatchPoPicker
-                refreshKey={pickerRevision}
-                disabled={busy}
-                onChange={(selectedPo, line) => {
-                  const origin =
-                    selectedPo?.manufacturing_origin ||
-                    redBatchManufacturerFromPo(selectedPo || {})?.origin ||
-                    "";
-                  setPoManufacturingOrigin(origin);
-                  if (selectedPo?.id !== poId || origin) {
-                    setManufacturingOrigin(origin);
-                    setVendor(
-                      redBatchManufacturer(origin)?.vendorInitial || "",
-                    );
-                  }
-                  setPo(selectedPo?.po_no || "");
-                  setPoId(selectedPo?.id || null);
-                  setSku(line?.sku_code || "");
-                  setLineId(line?.id || null);
-                  setSaved(null);
-                }}
-              />
-            )}
-          </>
+          <RedBatchPoPicker
+            refreshKey={pickerRevision}
+            disabled={busy}
+            selected={selected}
+            onChange={(selectedPo, lines) => {
+              const origin =
+                selectedPo?.manufacturing_origin ||
+                redBatchManufacturerFromPo(selectedPo || {})?.origin ||
+                "";
+              setPoManufacturingOrigin(origin);
+              if (selectedPo?.id !== poId || origin) {
+                setManufacturingOrigin(origin);
+                setVendor(redBatchManufacturer(origin)?.vendorInitial || "");
+              }
+              setPo(selectedPo?.po_no || "");
+              setPoId(selectedPo?.id || null);
+              setSelected(lines);
+              setError("");
+              setSaved(null);
+            }}
+          />
         )}
         <div className="grid gap-4 md:grid-cols-3">
           <div>
@@ -389,25 +365,14 @@ export default function ProductionBatchesPage() {
               </p>
             )}
           </div>
-          <div>
-            <label htmlFor="sku" className="mb-1 block text-sm">
-              SKU / 바이어 스타일 번호
-            </label>
-            <Input
-              id="sku"
-              value={sku}
-              maxLength={120}
-              readOnly={!manual || !!source}
-              required
-              disabled={busy || !!source}
-              onChange={(e) => setSku(e.target.value)}
-              placeholder={
-                manual
-                  ? "ASSORT는 디스플레이 품목 번호"
-                  : "PO 품목 선택 시 자동 입력"
-              }
-            />
-          </div>
+          {source && (
+            <div>
+              <label htmlFor="sku" className="mb-1 block text-sm">
+                SKU
+              </label>
+              <Input id="sku" value={sku} disabled readOnly />
+            </div>
+          )}
           <div>
             <label htmlFor="start-date" className="mb-1 block text-sm">
               생산 시작일
@@ -474,10 +439,9 @@ export default function ProductionBatchesPage() {
             <Input
               id="po"
               value={po}
-              readOnly={!manual || !!source}
+              readOnly
               maxLength={200}
               disabled={busy}
-              onChange={(e) => setPo(e.target.value)}
             />
           </div>
         </div>
@@ -509,21 +473,31 @@ export default function ProductionBatchesPage() {
             {error}
           </p>
         )}
+        {!source && !saved && (
+          <p role="status" className="text-sm">
+            {!poId
+              ? "RED PO 번호를 입력하거나 PO를 선택해 주세요."
+              : !skuCount
+                ? "생산할 스타일을 한 개 이상 선택해 주세요."
+                : "선택한 " +
+                  skuCount +
+                  "개 SKU에 같은 생산 시작일·차수·제품 유형을 적용합니다."}
+          </p>
+        )}
         <Button
           type="submit"
           disabled={
             busy ||
             setupRequired ||
-            !sku.trim() ||
             !preview ||
-            (!source && !manual && (!poId || !lineId))
+            (source ? !sku.trim() : !poId || !skuCount)
           }
         >
           {busy
             ? "처리 중…"
             : source
               ? `라벨 버전 ${version} 저장`
-              : "생산 배치 저장 (라벨 버전 0)"}
+              : "선택한 " + skuCount + "개 SKU 생산 배치 저장"}
         </Button>
         {saved && (
           <div
@@ -531,7 +505,8 @@ export default function ProductionBatchesPage() {
             className="flex flex-wrap items-center gap-3 rounded border border-green-300 p-3 text-sm"
           >
             <span>
-              저장 완료 · {saved.sku_code} ·{" "}
+              저장 완료 · {saved.po_no} ·{" "}
+              {savedCount > 1 ? savedCount + "개 SKU" : saved.sku_code} ·{" "}
               <strong className="font-mono">{saved.batch_code}</strong>
             </span>
             <Button

@@ -143,12 +143,15 @@ export async function POST(req: Request) {
     });
     if (!body || typeof body !== "object" || Array.isArray(body))
       throw new BatchError("배치 정보를 확인해 주세요.");
-    const sku = text(
-      body.sku_code,
-      "SKU / 바이어 스타일 번호",
-      120,
-      true,
-    ).toUpperCase();
+    const sku =
+      body.items !== undefined
+        ? ""
+        : text(
+            body.sku_code,
+            "SKU / 바이어 스타일 번호",
+            120,
+            true,
+          ).toUpperCase();
     const date = text(body.mfg_date, "생산 시작일", 10, true);
     const vendor = text(body.vendor_initial, "업체코드", 1, true).toUpperCase();
     const type = text(body.label_type, "V/M 유형", 1, true).toUpperCase();
@@ -183,6 +186,77 @@ export async function POST(req: Request) {
     let po = text(body.po_no, "PO 번호", 200);
     const selectedPo = body.po_id ?? null,
       selectedLine = body.po_line_id ?? null;
+
+    if (
+      !source &&
+      (typeof selectedPo !== "string" ||
+        !RED_BATCH_UUID.test(selectedPo) ||
+        !po)
+    )
+      throw new BatchError("RED PO를 선택해 주세요.");
+    if (body.items !== undefined) {
+      if (
+        source ||
+        selectedLine !== null ||
+        !Array.isArray(body.items) ||
+        !body.items.length
+      )
+        throw new BatchError("생산할 PO 품목을 선택해 주세요.");
+      const [order, lines] = await Promise.all([
+        loadRedBatchPo(selectedPo),
+        listRedBatchPoLines(selectedPo),
+      ]);
+      const expected = redBatchManufacturerFromPo(order);
+      if (
+        po !== order.po_no ||
+        (expected && expected.origin !== manufacturer?.origin)
+      )
+        throw new BatchError(
+          "PO 또는 제조지가 변경되었습니다. 다시 조회해 주세요.",
+          409,
+        );
+      const byId = new Map(lines.map((line) => [line.id, line]));
+      const skus = new Set<string>();
+      for (const item of body.items) {
+        const line = byId.get(item?.id);
+        if (
+          !line ||
+          !line.sku_code ||
+          line.sku_code.length > 120 ||
+          line.sku_code !== item.sku_code
+        )
+          throw new BatchError(
+            "선택한 PO의 품목 정보가 변경되었습니다. 다시 조회해 주세요.",
+            409,
+          );
+        skus.add(line.sku_code);
+      }
+      const result = await supabaseAdmin.rpc("create_kiss_batches_v4", {
+        p_skus: Array.from(skus),
+        p_date: date,
+        p_vendor: vendor,
+        p_run: run,
+        p_type: type,
+        p_po: order.po_no,
+        p_actor: identity.user.id,
+      });
+      if (result.error?.code === "23505") {
+        const conflict = lines.find(
+          (line) => line.sku_code === result.error?.details,
+        );
+        const name =
+          conflict?.buyer_style_no ||
+          conflict?.buyer_style_code ||
+          conflict?.sku_code;
+        throw new BatchError(
+          (name ? name + " · " : "") +
+            "같은 업체·SKU·생산일·차수의 배치가 이미 있습니다. 이번 선택은 모두 저장되지 않았습니다.",
+          409,
+        );
+      }
+      const rows = check(result);
+      return json({ row: rows[0], count: rows.length });
+    }
     if (selectedPo !== null || selectedLine !== null) {
       if (
         typeof selectedPo !== "string" ||
@@ -192,30 +266,16 @@ export async function POST(req: Request) {
       )
         throw new BatchError("PO와 해당 품목을 다시 선택해 주세요.");
       const selection = await resolveRedBatchPoLine(selectedPo, selectedLine);
-      if (sku !== selection.line.sku_code || po !== selection.po.po_no)
+      const expected = redBatchManufacturerFromPo(selection.po);
+      if (
+        sku !== selection.line.sku_code ||
+        po !== selection.po.po_no ||
+        (!source && expected && expected.origin !== manufacturer?.origin)
+      )
         throw new BatchError(
-          "PO 또는 품목 정보가 변경되었습니다. 다시 선택해 주세요.",
+          "PO, 제조지 또는 품목 정보가 변경되었습니다. 다시 선택해 주세요.",
           409,
         );
-      if (!source) {
-        const expectedManufacturer = redBatchManufacturerFromPo(selection.po);
-        if (
-          expectedManufacturer &&
-          expectedManufacturer.origin !== manufacturer?.origin
-        )
-          throw new BatchError(
-            "PO 제조지가 변경되었습니다. PO와 품목을 다시 선택해 주세요.",
-            409,
-          );
-      }
-      po = selection.po.po_no;
-    }
-    if (!source && selectedPo === null && po) {
-      const manualPo = await resolveManualRedBatchPo(po);
-      const expected = redBatchManufacturerFromPo(manualPo);
-      if (expected && expected.vendorInitial !== vendor)
-        throw new BatchError("RED PO 제조국과 벤더 기호를 확인해 주세요.", 409);
-      po = manualPo.po_no;
     }
     const result = check(
       await supabaseAdmin.rpc("create_kiss_batch_v4", {

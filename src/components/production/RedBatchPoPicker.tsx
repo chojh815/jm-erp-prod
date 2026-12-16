@@ -10,10 +10,11 @@ import type {
 } from "@/lib/redBatchOrders";
 
 type Props = {
+  selected?: RedBatchPoLine[];
   disabled?: boolean;
   selectItem?: boolean;
   refreshKey?: number;
-  onChange: (po: RedBatchPo | null, line: RedBatchPoLine | null) => void;
+  onChange: (po: RedBatchPo | null, lines: RedBatchPoLine[]) => void;
 };
 async function getOptions(params: URLSearchParams, signal: AbortSignal) {
   const response = await fetch("/api/production-batches/options?" + params, {
@@ -29,29 +30,32 @@ const control =
   "h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-60";
 export default function RedBatchPoPicker({
   disabled,
+  selected = [],
   selectItem = true,
   refreshKey = 0,
   onChange,
 }: Props) {
   const field = React.useId();
-  const [scope, setScope] = React.useState<RedBatchPoScope>(
-    selectItem ? "pending" : "all",
-  );
+  const [scope, setScope] = React.useState<RedBatchPoScope>("all");
   const [search, setSearch] = React.useState("");
   const [offset, setOffset] = React.useState(0);
   const [pos, setPos] = React.useState<RedBatchPo[]>([]);
   const [hasMore, setHasMore] = React.useState(false);
   const [po, setPo] = React.useState<RedBatchPo | null>(null);
   const [lines, setLines] = React.useState<RedBatchPoLine[]>([]);
-  const [lineId, setLineId] = React.useState("");
   const [loading, setLoading] = React.useState(false);
   const [itemsLoading, setItemsLoading] = React.useState(false);
   const [error, setError] = React.useState("");
   const [itemsError, setItemsError] = React.useState("");
+  const notify = React.useRef(onChange);
   React.useEffect(() => {
+    notify.current = onChange;
+  }, [onChange]);
+  React.useEffect(() => {
+    setSearch("");
     setPo(null);
     setLines([]);
-    setLineId("");
+
     setOffset(0);
     setItemsError("");
   }, [refreshKey]);
@@ -68,6 +72,16 @@ export default function RedBatchPoPicker({
           if (!controller.signal.aborted) {
             setPos(data.rows || []);
             setHasMore(data.hasMore);
+            if (selectItem && search.trim() && offset === 0 && !data.hasMore) {
+              const exact = (data.rows || []).filter(
+                (item: RedBatchPo) =>
+                  item.po_no.toUpperCase() === search.trim().toUpperCase(),
+              );
+              if (exact.length === 1) {
+                setPo(exact[0]);
+                notify.current(exact[0], []);
+              }
+            }
           }
         })
         .catch((e) => {
@@ -85,7 +99,7 @@ export default function RedBatchPoPicker({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [search, offset, scope, refreshKey]);
+  }, [search, offset, scope, refreshKey, selectItem]);
   React.useEffect(() => {
     if (!po || !selectItem) {
       setLines([]);
@@ -115,7 +129,11 @@ export default function RedBatchPoPicker({
   }, [po?.id, selectItem, scope]);
   const choices =
     po && !pos.some((item) => item.id === po.id) ? [po, ...pos] : pos;
-  const selected = lines.find((item) => item.id === lineId);
+  const eligible = lines.filter(
+    (line) => line.sku_code && line.sku_code.length <= 120,
+  );
+  const checked = new Set(selected.map((line) => line.id));
+  const all = eligible.length > 0 && checked.size === eligible.length;
   return (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
       <div>
@@ -132,9 +150,9 @@ export default function RedBatchPoPicker({
             setOffset(0);
             setPo(null);
             setLines([]);
-            setLineId("");
+
             setItemsError("");
-            onChange(null, null);
+            onChange(null, []);
           }}
         >
           <option value="pending">Pending RED PO · 미선적 잔량</option>
@@ -155,6 +173,11 @@ export default function RedBatchPoPicker({
             placeholder="PO 번호 일부 입력"
             onChange={(e) => {
               setSearch(e.target.value);
+              setPo(null);
+              setLines([]);
+              setItemsError("");
+              setPos([]);
+              onChange(null, []);
               setOffset(0);
             }}
             onKeyDown={(e) => {
@@ -176,9 +199,9 @@ export default function RedBatchPoPicker({
                 choices.find((item) => item.id === e.target.value) || null;
               setPo(next);
               setLines([]);
-              setLineId("");
+
               setItemsError("");
-              onChange(next, null);
+              onChange(next, []);
             }}
           >
             <option value="">
@@ -237,44 +260,119 @@ export default function RedBatchPoPicker({
       )}
       {selectItem && (
         <div>
-          <label htmlFor={field + "-line"} className="mb-1 block text-sm">
-            PO 품목 선택
-          </label>
-          <select
-            id={field + "-line"}
-            className={control}
-            value={lineId}
-            disabled={disabled || !po || itemsLoading}
-            onChange={(e) => {
-              const next =
-                lines.find((item) => item.id === e.target.value) || null;
-              setLineId(next?.id || "");
-              onChange(po, next);
-            }}
-          >
-            <option value="">
-              {itemsLoading ? "품목 불러오는 중…" : "품목을 선택해 주세요"}
-            </option>
-            {lines.map((item) => (
-              <option key={item.id} value={item.id} disabled={!item.sku_code}>
-                {[
-                  item.buyer_style_no ||
-                    item.buyer_style_code ||
-                    "스타일 미등록",
-                  item.upc ? "UPC " + item.upc : null,
-                  item.color,
-                  item.size,
-                  item.description,
-                  item.pending_qty !== undefined
-                    ? "잔량 " + Number(item.pending_qty).toLocaleString()
-                    : null,
-                  item.has_batch === true ? "4.0 등록됨" : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </option>
-            ))}
-          </select>
+          {itemsLoading && <p role="status">스타일 불러오는 중…</p>}
+          {po && lines.length > 0 && (
+            <>
+              <p className="mb-2 text-sm font-medium">
+                {po.po_no} · {lines.length}개 품목 중 {selected.length}개 선택
+              </p>
+              <div className="max-h-96 overflow-auto rounded-md border">
+                <table className="w-full text-left text-sm">
+                  <thead className="sticky top-0 bg-slate-100">
+                    <tr>
+                      <th className="p-2">
+                        <label className="flex items-center gap-2 whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            aria-label="전체 선택"
+                            checked={all}
+                            disabled={disabled || !eligible.length}
+                            ref={(node) => {
+                              if (node)
+                                node.indeterminate = checked.size > 0 && !all;
+                            }}
+                            onChange={() => onChange(po, all ? [] : eligible)}
+                          />
+                          전체 선택
+                        </label>
+                      </th>
+                      {[
+                        "Buyer Style",
+                        "JM Style",
+                        "UPC / SKU",
+                        "제품명 · 색상 · 사이즈",
+                        scope === "all" ? "주문 수량" : "잔량",
+                      ].map((label) => (
+                        <th className="p-2" key={label}>
+                          {label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((line) => {
+                      const active = checked.has(line.id);
+                      return (
+                        <tr
+                          key={line.id}
+                          className={
+                            active ? "border-t bg-blue-50" : "border-t"
+                          }
+                        >
+                          <td className="p-2">
+                            <label className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={active}
+                                aria-label={
+                                  (line.buyer_style_no ||
+                                    line.buyer_style_code ||
+                                    line.sku_code) + " 선택"
+                                }
+                                disabled={
+                                  disabled ||
+                                  !line.sku_code ||
+                                  line.sku_code.length > 120
+                                }
+                                onChange={() =>
+                                  onChange(
+                                    po,
+                                    active
+                                      ? selected.filter(
+                                          (item) => item.id !== line.id,
+                                        )
+                                      : [...selected, line],
+                                  )
+                                }
+                              />
+                              {line.line_no}
+                            </label>
+                          </td>
+                          <td className="p-2">
+                            {line.buyer_style_no ||
+                              line.buyer_style_code ||
+                              "—"}
+                          </td>
+                          <td className="p-2">{line.jm_style_no || "—"}</td>
+                          <td className="p-2">
+                            {line.sku_code || "SKU 누락"}
+                            {line.has_batch && " · 등록됨"}
+                          </td>
+                          <td className="p-2">
+                            {[line.description, line.color, line.size]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </td>
+                          <td className="p-2 text-right">
+                            {Number(
+                              (scope === "all" ? line.qty : line.pending_qty) ??
+                                0,
+                            ).toLocaleString()}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {eligible.length < lines.length && (
+                <p role="alert">
+                  선택할 수 없는 행은 UPC 또는 바이어 스타일 번호를 확인해
+                  주세요.
+                </p>
+              )}
+            </>
+          )}
           {po && !itemsLoading && !lines.length && !itemsError && (
             <p className="mt-1 text-sm text-muted-foreground">
               선택한 PO에 등록된 품목이 없습니다.
@@ -285,17 +383,9 @@ export default function RedBatchPoPicker({
               {itemsError}
             </p>
           )}
-          {selected && (
-            <p className="mt-2 text-sm">
-              스타일{" "}
-              {selected.buyer_style_no || selected.buyer_style_code || "—"} ·
-              UPC {selected.upc || "미등록"} · 배치 품목 코드{" "}
-              <strong>{selected.sku_code}</strong>
-            </p>
-          )}
           <p className="mt-2 text-xs text-muted-foreground">
             UPC를 배치 품목 코드로 사용하며, UPC가 없으면 바이어 스타일 번호를
-            사용합니다.
+            사용합니다. 같은 SKU를 여러 줄 선택해도 배치는 한 번만 등록됩니다.
           </p>
         </div>
       )}

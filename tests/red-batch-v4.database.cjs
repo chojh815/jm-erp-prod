@@ -22,6 +22,15 @@ const fs = require("node:fs"),
     );
     await db.exec(sql);
     await db.exec(sql);
+    await db.exec(
+      fs.readFileSync(
+        path.join(
+          __dirname,
+          "../supabase/migrations/20261216000100_kiss_batch_bulk.sql",
+        ),
+        "utf8",
+      ),
+    );
     passed++;
     const module = { exports: {} };
     const js = ts.transpileModule(
@@ -182,6 +191,22 @@ const fs = require("node:fs"),
       ),
       /permission denied/,
     );
+    passed++;
+    const bulk = (skus) =>
+      q(
+        "select * from create_kiss_batches_v4($1,'2026-12-19','Q',1,'V','PO-1','33333333-3333-4333-8333-333333333333')",
+        [skus],
+      );
+    const rows = await bulk(["MK02", "MK03", "MK02"]);
+    assert.deepEqual(
+      rows.map((r) => r.batch_code),
+      ["QZ51FV0", "QZ51FV0"],
+    );
+    await assert.rejects(
+      bulk(["MK01", "MK02"]),
+      (e) => e.code === "23505" && e.detail === "MK02",
+    );
+    assert.equal((await bulk(["MK01"])).length, 1);
     passed++;
     console.log(
       JSON.stringify({

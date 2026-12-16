@@ -21,6 +21,8 @@ export type RedBatchPoLine = {
   id: string;
   po_header_id: string;
   line_no: number;
+  jm_style_no?: string | null;
+  qty?: number;
   buyer_style_no: string | null;
   buyer_style_code: string | null;
   upc: string | null;
@@ -130,7 +132,9 @@ export async function listRedBatchPoLines(
     let query = db
       .from(scope === "all" ? "po_lines" : "v_red_batch_po_lines")
       .select(
-        scope === "all" ? lineFields : lineFields + ",pending_qty,has_batch",
+        scope === "all"
+          ? lineFields + ",jm_style_no,qty"
+          : lineFields + ",pending_qty,has_batch",
       )
       .eq("po_header_id", poId)
       .or("is_deleted.is.null,is_deleted.eq.false");
