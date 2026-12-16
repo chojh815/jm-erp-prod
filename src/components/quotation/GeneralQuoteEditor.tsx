@@ -788,13 +788,16 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
             ["subject", "제목"],
             ["brand", "Brand"],
             ["incoterm", "조건 / Incoterm"],
+            ["contact", "바이어용 JM 연락처"],
+            ["payment_terms", "결제 조건"],
+            ["lead_time", "리드타임"],
             ["remarks", "비고"],
           ].map(([key, label]) => (
             <label key={key} className="text-sm">
               {label}
               <input
                 className={cls}
-                value={(doc.header as any)[key]}
+                value={(doc.header as any)[key] ?? ""}
                 onChange={(e) =>
                   change((d) => {
                     (d.header as any)[key] = e.target.value;
@@ -905,7 +908,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           const photoUrl = photo?.url || (photo?.file && id
             ? quotationAttachmentImageUrl(id, version, photo.file.id) : "");
           const matrix=l.tiers.some(t=>t.pcs_per_pkg);
-          const blank=!l.style_no && !l.cost && !l.costing_id && !l.buyer_item_no && !l.mold_rmb && !photoUrl &&
+          const blank=!l.style_no && !l.cost && !l.costing_id && !l.buyer_item_no && !l.mold_rmb && !l.mold_usd && !photoUrl &&
             l.offer_price==null && l.target_price==null && !l.tiers.some(t=>t.offer_price!=null||t.cost_override!=null);
           const savedLine = data?.revision > 0 && data.document.lines.some((entry: QuoteLine) => entry.id === l.id);
           return (
@@ -962,7 +965,8 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 ["spec", "스펙 / 옵션", "text"],
                 ["qty", "Qty", "number"],
                 ["unit", "단위", "text"],
-                ["mold_rmb", "금형비 (RMB · 일회성)", "number"],
+                ["mold_rmb", "내부 금형비 (RMB · 일회성)", "number"],
+                ["mold_usd", "바이어 금형비 (USD · 미입력 시 별도 견적)", "number"],
                 ...(matrix ? [] : [["offer_price", "최종 오퍼 / " + l.unit, "number"],
                 ["target_price", "바이어 타깃가", "number"]]),
               ].map(([key, label, type]) => (

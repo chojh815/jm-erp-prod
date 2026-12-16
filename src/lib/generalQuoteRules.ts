@@ -19,6 +19,7 @@ export type QuoteTier = PackPrice & {
   metrics?: ReturnType<typeof import("@/lib/quotePricing").quotePrice>;
 };
 export type QuoteLine = {
+  mold_usd?: number | null;
   mold_rmb?: number | null;
   id: string;
   style_no: string;
@@ -50,6 +51,9 @@ export type QuoteDocument = {
     received_at: string;
     valid_until: string;
     currency: string;
+    contact?: string;
+    lead_time?: string;
+    payment_terms?: string;
     incoterm: string;
     remarks: string;
   };
@@ -191,6 +195,7 @@ export function normalizeQuote(value: any): QuoteDocument {
       style_no: style,
       buyer_item_no: text(l.buyer_item_no, 150),
       spec: text(l.spec, 2000),
+      mold_usd: numeric(l.mold_usd, "금형비 USD"),
       mold_rmb: numeric(l.mold_rmb, "금형비 RMB"),
       discount_reason: text(l.discount_reason, 1000),
       description: text(l.description, 2000),
@@ -215,6 +220,9 @@ export function normalizeQuote(value: any): QuoteDocument {
       received_at: quoteDate(h.received_at),
       valid_until: quoteDate(h.valid_until),
       currency,
+      contact: text(h.contact, 240),
+      lead_time: text(h.lead_time, 240),
+      payment_terms: text(h.payment_terms, 240),
       incoterm: text(h.incoterm || "FOB", 200),
       remarks: text(h.remarks ?? h.notes, 5000),
     },
@@ -252,11 +260,23 @@ export function commercialQuote(
 ) {
   assertQuoteReady(d);
   return {
-    ...d.header,
+    contact: d.header.contact,
+    lead_time: d.header.lead_time,
+    payment_terms: d.header.payment_terms,
+    buyer_name: d.header.buyer_name,
+    subject: d.header.subject,
+    brand: d.header.brand,
+    currency: d.header.currency,
+    incoterm: d.header.incoterm,
+    quotation_date: d.header.quotation_date,
+    valid_until: d.header.valid_until,
+    remarks: d.header.remarks,
     quotation_no: qno,
     version_no: versionNo,
     status,
     lines: d.lines.map((l) => ({
+      moldRequired: !!(l.mold_rmb || l.mold_usd),
+      moldUSD: l.mold_usd,
       style_no: l.style_no,
       buyer_item_no: l.buyer_item_no || "",
       spec: l.spec || "",
@@ -272,7 +292,6 @@ export function commercialQuote(
         pcs_per_pkg: t.pcs_per_pkg,
         pack_contents: t.pack_contents,
         offer_price: t.offer_price,
-        ship_from: t.ship_from,
         remarks: t.remarks,
       })),
     })),

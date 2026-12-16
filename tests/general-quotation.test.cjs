@@ -321,7 +321,7 @@ const ctx = { params: { id: Q } },
   saveBody = (d) => ({ document: d || document(), version_id: V, revision: 4 });
 
 test('legacy headers without lines can be repaired in a reviewed Draft, never printed as empty offers',async()=>{fixture();tables.quotation_versions[0].document=null;tables.quotation_versions[0].revision=0;const s=await server.readQuote(Q,V);assert.equal(s.document.lines.length,0);assert.equal(s.document.requires_review,true);assert.equal(s.sources[0].key,'empty');assert.throws(()=>rules.commercialQuote(s.document,'Q1',1,'DRAFT'));});
-test('high precision saved unit price stays identical in PDF and XLSX',async()=>{fixture();tables.quotation_versions[0].document.lines[0].offer_price=12.345678;const r=await excel.GET(new Request('http://test'),ctx),Workbook=require('exceljs').Workbook,w=new Workbook();await w.xlsx.load(Buffer.from(await r.arrayBuffer()));assert.equal(w.worksheets[0].getCell('E8').value,12.345678);const html=renderToStaticMarkup(await pdf.default({params:{id:Q},searchParams:{version_id:V}}));assert.match(html,/12\.345678/);});
+test('XLSX preserves raw precision and PDF displays cents',async()=>{fixture();tables.quotation_versions[0].document.lines[0].offer_price=12.345678;const r=await excel.GET(new Request('http://test'),ctx),Workbook=require('exceljs').Workbook,w=new Workbook();await w.xlsx.load(Buffer.from(await r.arrayBuffer()));assert.equal(w.worksheets[0].getCell('H9').value,12.345678);const html=renderToStaticMarkup(await pdf.default({params:{id:Q},searchParams:{version_id:V}}));assert.match(html,/12\.35/);});
 test("normalization validates quantities and preserves saved unit-price precision", () => {
   const d = document();
   d.lines[0].offer_price = 1.234567;
@@ -607,8 +607,8 @@ test("actual XLSX and PDF match saved buyer price and omit internal costs/margin
     w = new Workbook();
   await w.xlsx.load(Buffer.from(await response.arrayBuffer()));
   const sh = w.worksheets[0];
-  assert.equal(sh.getCell("E8").value, 12.5);
-  assert.equal(sh.getCell("F8").value, 1250);
+  assert.equal(sh.getCell("H9").value, 12.5);
+  assert.equal(sh.getCell("I9").value, 1250);
   const text = JSON.stringify(sh.getSheetValues());
   assert.ok(!text.includes("costing_snapshot"));
   const html = renderToStaticMarkup(
@@ -973,4 +973,53 @@ test("7 styles x 8 pack options preserve costs internally and do not leak them",
   assert.equal(v.lines[0].tiers[4].accessory_cost,.4);
   const out=rules.commercialQuote(v,"TEST",1,"DRAFT");
   assert.doesNotMatch(JSON.stringify(out),/mold_rmb|721.55|accessory_cost|packaging_cost/);
+});
+
+test("buyer exports align shuffled, sparse packs, with dates and public mold fees only", async () => {
+  fixture();
+  const d=document();
+  Object.assign(d.header,{payment_terms:"Net 30",lead_time:"45 days",contact:"sales@example.test"});
+  const {braidOptions}=load("src/lib/quotePacks.ts");
+  d.lines=Array.from({length:7},(_,i)=>{
+    const tiers=braidOptions.map((opt,k)=>({...opt,id:crypto.randomUUID(),offer_price:(50+k+i)/100,ship_from:"PRIVATE_FACTORY"}));
+    if(i===1)tiers.splice(1,1);
+    return {...d.lines[0],id:crypto.randomUUID(),style_no:"B"+i,spec:"Zinc",unit:"pkg",mold_rmb:721.55,mold_usd:i===0?55:null,tiers:i?tiers.reverse():tiers};
+  });
+  tables.quotation_versions[0].document=rules.normalizeQuote(d);
+  const response=await excel.GET(new Request("http://test"),ctx);
+  const w=new(require("exceljs").Workbook)();
+  await w.xlsx.load(Buffer.from(await response.arrayBuffer()));
+  const sh=w.worksheets[0];
+  assert.equal(sh.pageSetup.orientation,"landscape");
+  assert.equal(sh.pageSetup.fitToWidth,1);
+  assert.ok(sh.getCell("L4").value instanceof Date);
+  assert.equal(sh.getCell("F8").value,"2PC");
+  assert.equal(sh.getCell("J9").value,"w/ 4 basic");
+  assert.equal(sh.getCell("E10").value,"Zinc");
+  for(let i=0;i<7;i++)for(let k=0;k<8;k++){
+    const c=sh.getCell(i+10,k+6);
+    assert.equal(c.value,(i===1&&k===1)?"—":(50+k+i)/100);
+    assert.equal(c.numFmt,"0.00");
+  }
+  const html=renderToStaticMarkup(await pdf.default({params:{id:Q},searchParams:{version_id:V}}));
+  assert.match(html,/0\.50</);
+  for(const text of [html,JSON.stringify(sh.getSheetValues())]){
+    assert.match(text,/Net 30/);
+    assert.match(text,/45 days/);
+    assert.match(text,/sales@example.test/);
+    assert.match(text,/USD 55\.00/);
+    assert.doesNotMatch(text,/PRIVATE_FACTORY|721\.55|Total|Amount|Qty|12\.50/);
+  }
+});
+
+test("one quantity break prints MOQ without base quantity or summary", async()=>{
+  fixture();
+  tables.quotation_versions[0].document.lines[0].tiers=[{qty:2000,offer_price:2.5}];
+  const response=await excel.GET(new Request("http://test"),ctx);
+  const w=new(require("exceljs").Workbook)();
+  await w.xlsx.load(Buffer.from(await response.arrayBuffer()));
+  const sh=w.worksheets[0];
+  assert.equal(sh.getCell("F8").value,"MOQ 2,000");
+  assert.equal(sh.getCell("F9").value,2.5);
+  assert.doesNotMatch(JSON.stringify(sh.getSheetValues()),/Qty|Amount|Total/);
 });

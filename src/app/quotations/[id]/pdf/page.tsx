@@ -1,8 +1,17 @@
+import { quoteLayout } from "@/lib/quoteLayout";
 import React from "react";
 import { quoteActor, readQuote } from "@/lib/generalQuoteServer";
 import { commercialQuote } from "@/lib/generalQuoteRules";
-import { quotationAttachmentImageUrl, quotationLinePhoto } from "@/lib/quotationPhotos";
+import {
+  quotationAttachmentImageUrl,
+  quotationLinePhoto,
+} from "@/lib/quotationPhotos";
 import PrintButton from "@/app/red/quotation-versions/[versionId]/pdf/PrintButton";
+const formatPrice = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+}).format;
 export const dynamic = "force-dynamic";
 export default async function QuotationPdf({
   params,
@@ -20,92 +29,141 @@ export default async function QuotationPdf({
         s.version.version_no,
         s.version.status,
       );
+    const layout = quoteLayout(d);
     return (
-      <main className="mx-auto max-w-5xl space-y-4 p-8 text-sm">
-        <div className="flex justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold">
-              QUOTATION {d.status === "DRAFT" && <span className="ml-2 font-bold text-red-700">— DRAFT</span>}
-            </h1>
-            <p>
-              {d.quotation_no} · v{d.version_no} · {d.status}
-            </p>
-          </div>
-          <div className="print:hidden">
-            <PrintButton />
-          </div>
+      <article className="buyerQuote">
+        <style
+          dangerouslySetInnerHTML={{
+            __html: `
+    @page {size:A4 landscape;margin:8mm}
+    .buyerQuote{font:10pt/1.25 Arial,sans-serif;color:#183451;background:white;margin:auto;max-width:1200px;padding:16px;overflow-wrap:anywhere}
+    .buyerQuote .bar{background:#183451;color:white;font-weight:bold;padding:4px 8px}
+    .buyerQuote .heading{font-size:16pt}
+    .buyerQuote .brand{font-size:12pt;font-weight:bold;padding:5px 8px}
+    .buyerQuote .info{display:grid;grid-template-columns:15% 45% 14% 26%;font-size:9pt}
+    .buyerQuote .info>*{padding:3px 7px}
+    .buyerQuote .info b,.buyerQuote .caption,.buyerQuote .sub{background:#e7eff6}
+    .buyerQuote table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:9pt;font-variant-numeric:tabular-nums}
+    .buyerQuote .caption{text-align:left;padding:4px 7px;font-weight:bold;margin-top:5px}
+    .buyerQuote td,.buyerQuote th{text-align:center;padding:3px;white-space:pre-line;border:1px solid #d5e0ea}
+    .buyerQuote td{height:14mm}
+    .buyerQuote td:nth-child(2){font-weight:bold}
+    .buyerQuote td:nth-child(4),.buyerQuote td:nth-child(5){text-align:left}
+    .buyerQuote tbody tr:nth-child(even){background:#f3f7fa}
+    .buyerQuote img{width:100%;height:12mm;object-fit:contain;display:block}
+    .buyerQuote tr,.buyerQuote .end{break-inside:avoid}
+    .buyerQuote .note{white-space:pre-wrap;padding:2px 7px;font-size:9pt}
+    .buyerQuote .end{margin-top:6px}
+    @media print{
+      body:has(.buyerQuote)>:not(:has(.buyerQuote)):not(.buyerQuote),.buyerQuote .tools{display:none!important}
+      body:has(.buyerQuote),body:has(.buyerQuote)>main,.buyerQuote{margin:0!important;padding:0!important;max-width:none;overflow:visible;height:auto}
+      .buyerQuote{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+      .buyerQuote thead{display:table-header-group}
+    }`,
+          }}
+        />
+        <div className="tools" style={{ float: "right" }}>
+          <PrintButton />
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <p>Buyer: {d.buyer_name}</p>
-          <p>Date: {d.quotation_date}</p>
-          <p>Subject: {d.subject}</p>
-          <p>Brand: {d.brand}</p>
-          <p>Terms: {d.incoterm}</p>
-          <p>
-            Currency: {d.currency} · Valid Until: {d.valid_until}
-          </p>
+        <div className="bar heading">
+          QUOTATION {d.status === "DRAFT" ? "— DRAFT" : ""}
         </div>
-        <table className="w-full border-collapse">
-          <thead>
-            <tr>
-              {[
-                "Style / Description",
-                "Qty / Unit",
-                "Offer / Unit",
-                "Amount",
-              ].map((h) => (
-                <th key={h} className="border p-2 text-left">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {d.lines.map((l, i) => {
-              const photo = quotationLinePhoto(s.document.lines[i], s.files);
-              const photoUrl = photo?.url || (photo?.file
-                ? quotationAttachmentImageUrl(params.id, s.version.id, photo.file.id) : "");
-              return (
-              <React.Fragment key={i}>
-                <tr>
-                  <td className="border p-2">
-                    <strong>{l.style_no}</strong>
-                    {l.buyer_item_no && <div>{l.buyer_item_no}</div>}
-                    <div>{l.description}</div>
-                    {l.spec && <div>{l.spec}</div>}
-                    <div>{l.remarks}</div>
-                    {photoUrl && <img alt={l.style_no} className="mt-2 max-h-24 max-w-32 object-contain" src={photoUrl} />}
-                  </td>
-                  <td className="border p-2">
-                    {l.qty} {l.unit}
-                  </td>
-                  <td className="border p-2">{l.offer_price ?? "—"}</td>
-                  <td className="border p-2">{l.offer_price == null ? "—" : l.amount.toFixed(2)}</td>
-                </tr>
-                {l.tiers.map((t, j) => (
-                  <tr key={j}>
-                    <td className="border p-2">
-                      MOQ {t.pcs_per_pkg ? "· " + t.pcs_per_pkg + " PCS/PKG " + (t.pack_contents || "") : ""}
-                      {t.ship_from && " · " + t.ship_from}{t.remarks && " · " + t.remarks}
-                    </td>
-                    <td className="border p-2">
-                      {t.qty} {t.pcs_per_pkg ? "pkg" : l.unit}
-                    </td>
-                    <td className="border p-2">{String(t.offer_price)}</td>
-                    <td className="border p-2">—</td>
-                  </tr>
+        <div className="brand">
+          JM International {d.contact && " | " + d.contact}
+        </div>
+        <div className="info">
+          {layout.meta.map(([a, b, c, e]) => (
+            <React.Fragment key={a}>
+              <b>{a}</b>
+              <span>{b}</span>
+              <b>{c}</b>
+              <span>{e}</span>
+            </React.Fragment>
+          ))}
+        </div>
+        {layout.sections.map(({ caption, columns, rows }, j) => {
+          const width = columns.reduce((n, c) => n + c.width, 0);
+          const double = columns.some((c) => c.sub);
+          return (
+            <table key={j}>
+              <colgroup>
+                {columns.map((c, k) => (
+                  <col
+                    key={k}
+                    style={{ width: (100 * c.width) / width + "%" }}
+                  />
                 ))}
-              </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-        <p className="text-right font-semibold">
-          Total: {d.currency}{" "}
-          {d.lines.reduce((n, l) => n + l.amount, 0).toFixed(2)}
-        </p>
-        <p>Remarks: {d.remarks}</p>
-      </main>
+              </colgroup>
+              <thead>
+                <tr>
+                  <th className="caption" colSpan={columns.length}>
+                    {caption}
+                  </th>
+                </tr>
+                <tr className="bar">
+                  {columns.map((c, k) => (
+                    <th key={k} rowSpan={double && !c.sub ? 2 : 1}>
+                      {c.title}
+                    </th>
+                  ))}
+                </tr>
+                {double && (
+                  <tr className="sub">
+                    {columns.map((c, k) =>
+                      c.sub ? <th key={k}>{c.sub}</th> : null,
+                    )}
+                  </tr>
+                )}
+              </thead>
+              <tbody>
+                {rows.map(({ index, cells }) => {
+                  const photo = quotationLinePhoto(
+                    s.document.lines[index],
+                    s.files,
+                  );
+                  const url =
+                    photo?.url ||
+                    (photo?.file
+                      ? quotationAttachmentImageUrl(
+                          params.id,
+                          s.version.id,
+                          photo.file.id,
+                        )
+                      : "");
+                  return (
+                    <tr key={index}>
+                      {cells.map((v, k) => (
+                        <td key={k}>
+                          {k === 2 && url ? (
+                            <img src={url} alt={d.lines[index].style_no} />
+                          ) : columns[k].money && typeof v === "number" ? (
+                            formatPrice(v)
+                          ) : (
+                            v
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          );
+        })}
+        {layout.total != null && (
+          <div style={{ textAlign: "right", fontWeight: "bold" }}>
+            Total: {d.currency} {layout.total.toFixed(2)}
+          </div>
+        )}
+        <div className="end">
+          <div className="bar">Remarks</div>
+          {layout.remarks.map((note, i) => (
+            <div key={i} className="note">
+              {i + 1}. {note}
+            </div>
+          ))}
+        </div>
+      </article>
     );
   } catch (e: any) {
     return (

@@ -138,12 +138,13 @@ export function compareQuotes(before: QuoteDocument, after: QuoteDocument) {
     style_no: "JM 스타일", buyer_item_no: "바이어 품번", description: "제품 설명", spec: "스펙",
     qty: "수량", unit: "단위", offer_price: "오퍼가", target_price: "바이어 타깃가",
     discount_reason: "할인 요청", pcs_per_pkg: "팩당 개수", pack_contents: "팩 구성",
+    contact: "연락처", lead_time: "리드타임", payment_terms: "결제 조건", mold_usd: "바이어 금형비 USD",
     mold_rmb: "금형비 RMB", accessory_cost: "팩 추가 부자재", packaging_cost: "팩 포장비", cost_override: "팩 보정 원가", ship_from: "선적지",
   };
   const adding = (label: string, left: unknown, right: unknown) => {
     if (JSON.stringify(left) !== JSON.stringify(right)) differences.push(label + " · " + (left ?? "—") + " → " + (right ?? "—"));
   };
-  for (const key of ["buyer_name", "brand", "incoterm", "currency", "valid_until", "subject", "remarks"] as const)
+  for (const key of ["contact", "lead_time", "payment_terms", "buyer_name", "brand", "incoterm", "currency", "valid_until", "subject", "remarks"] as const)
     adding(labels[key], before.header[key], after.header[key]);
   for (const key of ["fx", "target", "floor"] as const) adding(labels[key], before.pricing?.[key], after.pricing?.[key]);
 
@@ -154,7 +155,7 @@ export function compareQuotes(before: QuoteDocument, after: QuoteDocument) {
       continue;
     }
     const prefix = line.style_no + " · ";
-    for (const key of ["style_no", "buyer_item_no", "description", "spec", "qty", "unit", "offer_price", "target_price", "mold_rmb", "remarks", "discount_reason"] as const)
+    for (const key of ["style_no", "buyer_item_no", "description", "spec", "qty", "unit", "offer_price", "target_price", "mold_rmb", "mold_usd", "remarks", "discount_reason"] as const)
       adding(prefix + labels[key], old[key], line[key]);
     adding(prefix + "원가", old.cost && old.cost.unit + " " + old.cost.currency, line.cost && line.cost.unit + " " + line.cost.currency);
     const breakdown = (cost: typeof line.cost) => {
