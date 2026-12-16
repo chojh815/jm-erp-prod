@@ -66,6 +66,7 @@ export function copyLine(l: QuoteLine): QuoteLine {
     style_no: "",
     description: l.description,
     spec: l.spec,
+    material: l.material ?? "",
     qty: l.qty,
     unit: l.unit,
     remarks: l.remarks,
@@ -93,7 +94,8 @@ export const braidOptions: PackOption[] = [
 
 export const pasteLabels = {
   description: "Description",
-  spec: "Material (스펙)",
+  material: "Material (재질)",
+  spec: "Spec (스펙)",
   mold_rmb: "금형비 (RMB)",
 };
 export type ExtraColumn = keyof typeof pasteLabels;
@@ -105,7 +107,8 @@ function column(value: string): Column | undefined {
     return "cost";
   if (/^(description|desc|품명|제품명|제품설명|설명)$/.test(v))
     return "description";
-  if (/^(material(s)?(스펙|spec)?|spec(s)?|스펙|소재|재질|스펙옵션)$/.test(v))
+  if (/^(materials?(스펙|spec|재질)?|소재|재질)$/.test(v)) return "material";
+  if (/^(specs?(스펙)?|스펙|스펙옵션)$/.test(v))
     return "spec";
   if (/^(mou?ld(cost|fee)?|금형비)(rmb|cny)?$/.test(v)) return "mold_rmb";
 }
@@ -136,7 +139,7 @@ export function pasteLines(
     if (new Set(recognized).size !== recognized.length)
       throw Error("중복된 열 이름을 확인해 주세요.");
   } else if (!extras.length && rows[0]?.length === options.length + 5) {
-    columns.splice(2, 0, "description", "spec", "mold_rmb");
+    columns.splice(2, 0, "description", "material", "mold_rmb");
   }
   const prices = columns.flatMap((c, i) => (c ? [] : [i]));
   if (prices.length !== options.length)
@@ -172,6 +175,7 @@ export function pasteLines(
     const line = copyLine(template);
     line.style_no = style;
     line.description = cell("description") ?? line.description;
+    line.material = cell("material") ?? line.material;
     line.spec = cell("spec") ?? line.spec;
     line.mold_rmb = cell("mold_rmb")
       ? number(columns.indexOf("mold_rmb"))

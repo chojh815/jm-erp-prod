@@ -135,7 +135,7 @@ export function compareQuotes(before: QuoteDocument, after: QuoteDocument) {
   const labels: Record<string, string> = {
     buyer_name: "바이어", brand: "브랜드", incoterm: "거래조건", currency: "통화", valid_until: "유효 기한",
     subject: "제목", remarks: "비고", fx: "환율", target: "목표 배수", floor: "빨간색 기준",
-    style_no: "JM 스타일", buyer_item_no: "바이어 품번", description: "제품 설명", spec: "스펙",
+    style_no: "JM 스타일", buyer_item_no: "바이어 품번", description: "제품 설명", spec: "스펙", material: "재질",
     qty: "수량", unit: "단위", offer_price: "오퍼가", target_price: "바이어 타깃가",
     discount_reason: "할인 요청", pcs_per_pkg: "팩당 개수", pack_contents: "팩 구성",
     contact: "연락처", lead_time: "리드타임", payment_terms: "결제 조건", mold_usd: "바이어 금형비 USD",
@@ -155,7 +155,7 @@ export function compareQuotes(before: QuoteDocument, after: QuoteDocument) {
       continue;
     }
     const prefix = line.style_no + " · ";
-    for (const key of ["style_no", "buyer_item_no", "description", "spec", "qty", "unit", "offer_price", "target_price", "mold_rmb", "mold_usd", "remarks", "discount_reason"] as const)
+    for (const key of ["style_no", "buyer_item_no", "description", "spec", "material", "qty", "unit", "offer_price", "target_price", "mold_rmb", "mold_usd", "remarks", "discount_reason"] as const)
       adding(prefix + labels[key], old[key], line[key]);
     adding(prefix + "원가", old.cost && old.cost.unit + " " + old.cost.currency, line.cost && line.cost.unit + " " + line.cost.currency);
     const breakdown = (cost: typeof line.cost) => {

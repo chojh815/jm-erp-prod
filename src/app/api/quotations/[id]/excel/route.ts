@@ -1,4 +1,4 @@
-import { quoteLayout } from "@/lib/quoteLayout";
+import { quoteLayout, headerSpan } from "@/lib/quoteLayout";
 import ExcelJS from "exceljs";
 import {
   db,
@@ -217,16 +217,20 @@ export async function GET(
       if (layout.sections.length === 1)
         sheet.pageSetup.printTitlesRow = "7:" + (r - 1);
       columns.forEach((col, i) => {
-        const c = band(h, i + 1, i + 1, col.title, navy, white, 10, true);
-        c.alignment = {
+        const span = headerSpan(columns, i);
+        const align = {
           horizontal: "center",
           vertical: "middle",
           wrapText: true,
-        };
-        if (double && !col.sub) sheet.mergeCells(h, i + 1, h + 1, i + 1);
+        } as const;
+        if (span) {
+          band(h, i + 1, i + span, col.title, navy, white, 10, true).alignment =
+            align;
+          if (double && !col.sub) sheet.mergeCells(h, i + 1, h + 1, i + 1);
+        }
         if (col.sub)
           band(h + 1, i + 1, i + 1, col.sub, light, navy, 9, true).alignment =
-            c.alignment;
+            align;
       });
       for (const { index, cells } of rows) {
         const row = sheet.getRow(r);

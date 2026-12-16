@@ -993,8 +993,15 @@ test("buyer exports align shuffled, sparse packs, with dates and public mold fee
   assert.equal(sh.pageSetup.orientation,"landscape");
   assert.equal(sh.pageSetup.fitToWidth,1);
   assert.ok(sh.getCell("L4").value instanceof Date);
-  assert.equal(sh.getCell("F8").value,"2PC");
-  assert.equal(sh.getCell("J9").value,"w/ 4 basic");
+  assert.equal(sh.getCell("F8").value,"Initial only");
+  assert.ok(sh.model.merges.includes("F8:I8"));
+  assert.ok(sh.model.merges.includes("J8:M8"));
+  assert.equal(sh.getCell("J8").value,"w/ 4 basic");
+  assert.equal(sh.getCell("F9").value,"2PC");
+  assert.equal(sh.getCell("N10").value,55);
+  assert.equal(sh.getCell("N10").numFmt,"0.00");
+  assert.equal(sh.getCell("N11").value,"TBD");
+  assert.equal(sh.getCell("J9").value,"2PC");
   assert.equal(sh.getCell("E10").value,"Zinc");
   for(let i=0;i<7;i++)for(let k=0;k<8;k++){
     const c=sh.getCell(i+10,k+6);
@@ -1022,4 +1029,48 @@ test("one quantity break prints MOQ without base quantity or summary", async()=>
   assert.equal(sh.getCell("F8").value,"MOQ 2,000");
   assert.equal(sh.getCell("F9").value,2.5);
   assert.doesNotMatch(JSON.stringify(sh.getSheetValues()),/Qty|Amount|Total/);
+});
+
+test("legacy descriptions, mold notes and custom pack groups agree in both exports",async()=>{
+  fixture();
+  const d=tables.quotation_versions[0].document;
+  const source=d.lines[0];
+  delete source.material; // Pre-split revision
+  d.lines=["Fine detail, one-piece","Revised back finish","ZINC"].map((spec,i)=>({
+    ...source,style_no:["JH06957","JC02217","JC02216"][i],description:"Charm",spec,
+    remarks:"Mold required"+(i===1?"\nNew finish":""),
+    tiers:["5PCS · Custom set","2PC w/ 4 basic","Custom set (2 PC)"].map((name,k)=>({
+      qty:1000,pcs_per_pkg:k?2:5,pack_contents:name,offer_price:[.95,.78,.63][k]
+    }))
+  }));
+  const w=new(require("exceljs").Workbook)();
+  await w.xlsx.load(Buffer.from(await (await excel.GET(new Request("http://test"),ctx)).arrayBuffer()));
+  const sh=w.worksheets[0];
+  assert.ok(sh.model.merges.includes("F8:G8"));
+  assert.equal(sh.getCell("F9").value,"2PC");
+  assert.equal(sh.getCell("F10").value,.63);
+  assert.equal(sh.getCell("G10").value,.95);
+  assert.equal(sh.getCell("H10").value,.78);
+  assert.equal(sh.getCell("I10").value,"TBD");
+  assert.equal(sh.getCell("E10").value,"");
+  assert.equal(sh.getCell("E12").value,"ZINC");
+  const html=renderToStaticMarkup(await pdf.default({params:{id:Q},searchParams:{version_id:V}}));
+  assert.match(html,/colspan="2"[^>]*>Custom set/i);
+  const visible=[];
+  sh.eachRow(row=>row.eachCell(cell=>{if(cell.master===cell) visible.push(cell.text)}));
+  for(const text of [html,visible.join("\n")]){
+    assert.match(text,/Charm – Fine detail, one-piece/);
+    assert.match(text,/Charm – Revised back finish/);
+    assert.match(text,/All styles: Mold required/);
+    assert.equal(text.match(/Mold required/g).length,1);
+    assert.match(text,/JC02217: New finish/);
+  }
+  const {quoteLayout}=load("src/lib/quoteLayout.ts");
+  d.lines[0].remarks="No mold required";
+  d.lines[1].remarks="Mold not required";
+  d.lines[2].material="Zinc alloy";
+  d.lines[2].spec="12 mm";
+  const section=quoteLayout(rules.commercialQuote(d,"Q",1,"DRAFT")).sections[0];
+  assert.deepEqual(section.rows.map(r=>r.cells.at(-1)),["—","—","TBD"]);
+  assert.deepEqual(section.rows[2].cells.slice(3,5),["Charm – 12 mm","Zinc alloy"]);
 });

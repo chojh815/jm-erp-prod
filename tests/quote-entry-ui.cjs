@@ -219,7 +219,7 @@ test("preset, paste, matrix price, save, draft recovery", async () => {
   assert.deepEqual(
     [
       line.description,
-      line.spec,
+      line.material,
       line.mold_rmb,
       line.unit,
       line.cost.packaging,
@@ -254,12 +254,8 @@ test("optional columns support no headers, header subsets, blanks and legacy row
     row(["Style No.", "Cost (CNY)", "Mold RMB"]) + "\n" + row(["B", 0.63, 0]);
   assert.equal(pasteLines(table, l)[0].mold_rmb, 0);
   assert.throws(() => pasteLines(row(["A", 0.63, "bad"]), l, ["mold_rmb"]));
-  assert.throws(() =>
-    pasteLines(
-      row(["Style", "Cost", "Spec", "Material"]) +
-        "\n" +
-        row(["A", 0.63, "a", "b"]),
-      l,
-    ),
-  );
+  const both=pasteLines(row(["Style","Cost","Spec","Material"])+"\n"+row(["A",.63,"12 mm","Zinc"]),l)[0];
+  assert.equal(both.material,"Zinc");
+  assert.equal(both.spec,"12 mm");
+  assert.throws(()=>pasteLines(row(["Style","Cost","Material","재질"])+"\n"+row(["A",.63,"a","b"]),l));
 });

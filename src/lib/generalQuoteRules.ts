@@ -33,6 +33,7 @@ export type QuoteLine = {
   internal: Record<string, any>;
   tiers: QuoteTier[];
   buyer_item_no?: string;
+  material?: string;
   spec?: string;
   image_url?: string;
   cost?: QuoteCost;
@@ -194,7 +195,7 @@ export function normalizeQuote(value: any): QuoteDocument {
       id,
       style_no: style,
       buyer_item_no: text(l.buyer_item_no, 150),
-      spec: text(l.spec, 2000),
+      ...quoteDetails({spec: text(l.spec, 2000), material: l.material == null ? undefined : text(l.material, 2000)}),
       mold_usd: numeric(l.mold_usd, "금형비 USD"),
       mold_rmb: numeric(l.mold_rmb, "금형비 RMB"),
       discount_reason: text(l.discount_reason, 1000),
@@ -252,6 +253,14 @@ export function assertQuoteReady(d: QuoteDocument) {
       409,
     );
 }
+// Older revisions stored both Material and Spec under spec. Only infer
+// unambiguous material names when the separate field is absent.
+export function quoteDetails(l: Pick<QuoteLine,"spec"|"material">) {
+  const spec = (l.spec || "").trim();
+  if (l.material == null && /^(?:zinc(?: alloy)?|stainless steel|steel|iron|brass|copper|alumin[i]?um|nylon|polyester|cotton|silicone|rubber|resin|plastic|acrylic|leather|PU|PVC|ABS|PET|TPU|아연|아연합금|스테인리스|황동|나일론|가죽)$/i.test(spec))
+    return { material: spec, spec: "" };
+  return { material: (l.material || "").trim(), spec };
+}
 export function commercialQuote(
   d: QuoteDocument,
   qno: string,
@@ -279,7 +288,7 @@ export function commercialQuote(
       moldUSD: l.mold_usd,
       style_no: l.style_no,
       buyer_item_no: l.buyer_item_no || "",
-      spec: l.spec || "",
+      ...quoteDetails(l),
       image_url: l.image_url || "",
       description: l.description,
       qty: l.qty,

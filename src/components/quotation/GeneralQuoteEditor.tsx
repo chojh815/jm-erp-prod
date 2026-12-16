@@ -13,6 +13,7 @@ import { CostEvidence, PriceIndicator, compareQuotes, quoteRequest } from "./Quo
 import {
   assertQuoteReady,
   defaultQuoteExpiry,
+  quoteDetails,
   type QuoteDocument,
   type QuoteLine,
 } from "@/lib/generalQuoteRules";
@@ -25,10 +26,14 @@ const today = () =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+function withDetails(doc: QuoteDocument) {
+  return {...doc, lines:doc.lines.map(l=>({...l,...quoteDetails(l)}))};
+}
 function line(): QuoteLine {
   return {
     id: crypto.randomUUID(),
     style_no: "",
+    material: "",
     description: "",
     qty: 1,
     unit: "pc",
@@ -145,7 +150,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       );
       if (token !== seq.current) return;
       setData(j);
-      setDoc(j.document);
+      setDoc(withDetails(j.document));
       setVersion(j.version.id);
       setDirty(false);
       setAck(false);
@@ -216,7 +221,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       const draft=JSON.parse(raw);
       if(recover || window.confirm("이 탭에 저장하지 않은 견적이 있습니다. "+draft.at+" 임시본을 복원할까요?")){
         if(recover)setMessage("로그인 전 임시본을 복구했습니다. 확인 후 저장해 주세요.");
-        setDoc(draft.doc);setDirty(true);setPricingRefresh(!!draft.refresh);
+        setDoc(withDetails(draft.doc));setDirty(true);setPricingRefresh(!!draft.refresh);
       }else sessionStorage.removeItem(draftKey);
     }catch{setDraftNote("임시본을 불러올 수 없습니다.");}
   },[draftKey,busy,dirty,userId,editable,returnKey,id,data]);
@@ -420,7 +425,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
     if (!compareId) { setCompare(null); return; }
     try {
       const old = await quoteRequest("/api/quotations/" + id + "?version_id=" + compareId);
-      setCompare({ version: old.version.version_no, document: old.document });
+      setCompare({ version: old.version.version_no, document: withDetails(old.document) });
     } catch (e: any) { setMessage(e.message); }
   }
   async function saveSettings(inherit = false) {
@@ -963,10 +968,11 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 ["buyer_item_no", "바이어 품번", "text"],
                 ["description", "Description", "text"],
                 ["spec", "스펙 / 옵션", "text"],
+                ["material", "Material / 재질", "text"],
                 ["qty", "Qty", "number"],
                 ["unit", "단위", "text"],
                 ["mold_rmb", "내부 금형비 (RMB · 일회성)", "number"],
-                ["mold_usd", "바이어 금형비 (USD · 미입력 시 별도 견적)", "number"],
+                ["mold_usd", "바이어 금형비 (USD · 미정 시 비고에 Mold required)", "number"],
                 ...(matrix ? [] : [["offer_price", "최종 오퍼 / " + l.unit, "number"],
                 ["target_price", "바이어 타깃가", "number"]]),
               ].map(([key, label, type]) => (

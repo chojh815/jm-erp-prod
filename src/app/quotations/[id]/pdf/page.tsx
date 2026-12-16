@@ -1,4 +1,4 @@
-import { quoteLayout } from "@/lib/quoteLayout";
+import { quoteLayout, headerSpan } from "@/lib/quoteLayout";
 import React from "react";
 import { quoteActor, readQuote } from "@/lib/generalQuoteServer";
 import { commercialQuote } from "@/lib/generalQuoteRules";
@@ -101,11 +101,18 @@ export default async function QuotationPdf({
                   </th>
                 </tr>
                 <tr className="bar">
-                  {columns.map((c, k) => (
-                    <th key={k} rowSpan={double && !c.sub ? 2 : 1}>
-                      {c.title}
-                    </th>
-                  ))}
+                  {columns.map((c, k) => {
+                    const span = headerSpan(columns, k);
+                    return span ? (
+                      <th
+                        key={k}
+                        colSpan={span}
+                        rowSpan={double && !c.sub ? 2 : 1}
+                      >
+                        {c.title}
+                      </th>
+                    ) : null;
+                  })}
                 </tr>
                 {double && (
                   <tr className="sub">

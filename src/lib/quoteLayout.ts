@@ -19,11 +19,60 @@ const first = [
   column("Description", 25),
   column("Material", 18),
 ];
-const mold = column("Mold", 12);
+const mold = column("Mold", 12, true);
 const count = (n: number) => n.toLocaleString("en-US");
+export function headerSpan(columns: Column[], index: number) {
+  const current = columns[index];
+  if (!current.sub) return 1;
+  const same = (c?: Column) => c?.sub && c.title === current.title;
+  if (same(columns[index - 1])) return 0;
+  let span = 1;
+  while (same(columns[index + span])) span++;
+  return span;
+}
+function packGroup(label: string, pcs: number) {
+  // An option may already contain its PCS label. Keep quantities such as "4 basic".
+  const clean = label
+    .replace(/\b(\d+)\s*(?:pcs?|pieces?)(?:\s*\/\s*pkg)?\b/gi, (match, n) =>
+      Number(n) === pcs ? "" : match,
+    )
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/^[\s:·|–—/-]+|[\s:·|–—/-]+$/g, "")
+    .trim();
+  return clean.replace(/^initial only$/i, "Initial only") || "Pack";
+}
+function moldNeeded(note: string) {
+  return /(?:^|[\n;,.·:])\s*(?:mou?ld\s*(?::|-)?\s*(?:required|needed|tbd)|requires?\s+(?:a\s+)?mou?ld|금형\s*필요)(?=$|[\s;,.·:!])/i.test(
+    note,
+  );
+}
+function lineNotes(lines: Quote["lines"]) {
+  const notes = lines.map((l) =>
+    Array.from(
+      new Set(
+        (l.remarks || "")
+          .split(/\r?\n/)
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    ),
+  );
+  const shared =
+    notes.length > 1
+      ? notes[0].filter((t) => notes.every((row) => row.includes(t)))
+      : [];
+  return [
+    ...shared.map((t) => "All styles: " + t),
+    ...notes.flatMap((row, i) =>
+      row
+        .filter((t) => !shared.includes(t))
+        .map((t) => lines[i].style_no + ": " + t),
+    ),
+  ];
+}
 export function quoteLayout(d: Quote) {
   const sections: Section[] = [];
-  const notes: string[] = [];
+  const notes = lineNotes(d.lines);
   const fees: string[] = [];
   const separate: string[] = [];
   const groups = new Map<
@@ -52,15 +101,24 @@ export function quoteLayout(d: Quote) {
       i + 1,
       [l.style_no, l.buyer_item_no].filter(Boolean).join("\n"),
       "",
-      l.description,
-      l.spec,
+      [l.description, l.spec].filter(Boolean).join(" – "),
+      l.material,
     ];
   };
-  const flag = (i: number) => (d.lines[i].moldRequired ? "Required" : "—");
+  const flag = (i: number) => {
+    const l = d.lines[i];
+    return (
+      l.moldUSD ||
+      (l.moldRequired ||
+      moldNeeded(l.remarks || "") ||
+      moldNeeded(d.remarks || "")
+        ? "TBD"
+        : "—")
+    );
+  };
   d.lines.forEach((l, i) => {
     if (l.moldUSD) fees.push(l.style_no + " USD " + l.moldUSD.toFixed(2));
-    else if (l.moldRequired) separate.push(l.style_no);
-    if (l.remarks) notes.push(l.style_no + " · " + l.remarks);
+    else if (flag(i) === "TBD") separate.push(l.style_no);
     if (!l.tiers.length)
       list.rows.push({
         index: i,
@@ -84,14 +142,20 @@ export function quoteLayout(d: Quote) {
       if (!g.prices.has(i)) g.prices.set(i, new Map());
       const prices = g.prices.get(i)!;
       const title = pack ? t.pcs_per_pkg + "PC" : "MOQ " + count(t.qty);
-      const sub = t.pack_contents || "";
+      const sub = pack ? packGroup(t.pack_contents || "", t.pcs_per_pkg!) : "";
       let ordinal = 1;
-      const key = () => JSON.stringify([title, sub, ordinal]);
+      const key = () => JSON.stringify([title, sub.toLowerCase(), ordinal]);
       while (prices.has(key())) ordinal++;
       const label = [sub, ordinal > 1 ? "Option " + ordinal : ""]
         .filter(Boolean)
         .join(" · ");
-      g.options.set(key(), column(title, pack ? 11 : 14, true, label));
+      if (!g.options.has(key()))
+        g.options.set(
+          key(),
+          pack
+            ? column(label, 11, true, title)
+            : column([title, label].filter(Boolean).join(" · "), 14, true),
+        );
       prices.set(key(), t.offer_price!);
       if (t.remarks)
         notes.push(
@@ -103,7 +167,19 @@ export function quoteLayout(d: Quote) {
   });
   if (list.rows.length) sections.push(list);
   for (const g of groups.values()) {
-    const options = Array.from(g.options);
+    const byGroup = new Map<string, [string, Column][]>();
+    for (const entry of g.options) {
+      const name = entry[1].title.toLowerCase();
+      if (!byGroup.has(name)) byGroup.set(name, []);
+      const group = byGroup.get(name)!;
+      if (group.length) entry[1].title = group[0][1].title;
+      group.push(entry);
+    }
+    const options = Array.from(byGroup.values()).flatMap((group) =>
+      group.sort(
+        (a, b) => parseInt(a[1].sub || "0") - parseInt(b[1].sub || "0"),
+      ),
+    );
     for (let start = 0; start < options.length; start += 8) {
       const part = options.slice(start, start + 8);
       const rows = Array.from(g.prices, ([index, prices]) => ({
