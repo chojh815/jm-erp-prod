@@ -1,4 +1,5 @@
 "use client";
+import {quoteResponse} from "@/lib/quoteSession";
 import React from "react";
 import QuotationPurgeDialog from "@/components/quotation/QuotationPurgeDialog";
 import { useRouter } from "next/navigation";
@@ -18,7 +19,7 @@ export default function Quotations() {
             new URLSearchParams({ q, archived: archive ? "1" : "0" }),
           { cache: "no-store" },
         ),
-        j = await r.json();
+        j = await quoteResponse(r);
       if (!r.ok) throw new Error(j.error);
       setRows(j.rows);
       setRights(j);
@@ -48,7 +49,7 @@ export default function Quotations() {
           headers: { "Content-Type": "application/json" },
           body: archive ? JSON.stringify({ action: "restore" }) : undefined,
         }),
-        j = await r.json();
+        j = await quoteResponse(r);
       if (!r.ok) throw new Error(j.error);
       await load();
     } catch (e: any) {
@@ -63,7 +64,7 @@ export default function Quotations() {
       const r = await fetch("/api/quotations/" + id + "/purge-cleanup", {
           method: "POST",
         }),
-        j = await r.json();
+        j = await quoteResponse(r);
       if (!r.ok) throw new Error(j.error);
       await load();
     } catch (e: any) {

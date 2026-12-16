@@ -1,5 +1,6 @@
 "use client";
 
+import { expiredQuoteLogin } from "@/lib/quoteSession";
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
@@ -64,6 +65,11 @@ export default function InactivityGuard() {
       // ignore and continue redirecting to login
     } finally {
       setWarningOpen(false);
+      if (pathname?.startsWith("/quotations/") || pathname === "/quotations") {
+        signingOutRef.current = false;
+        expiredQuoteLogin();
+        return;
+      }
       router.replace(
         `/login?redirectTo=${encodeURIComponent(pathname || "/home")}`,
       );
@@ -121,11 +127,21 @@ export default function InactivityGuard() {
         data: { session },
       } = await supabase.auth.getSession();
 
-      if (!active || !session) return;
+      if (!active) return;
+      if (!session) {
+        if (pathname?.startsWith("/quotations/") || pathname === "/quotations")
+          expiredQuoteLogin();
+        return;
+      }
       scheduleTimers();
     };
 
     void init();
+    const checkOnFocus = () => {
+      if (!signingOutRef.current && pathname?.startsWith("/quotations/"))
+        void init();
+    };
+    window.addEventListener("focus", checkOnFocus);
 
     const events: Array<keyof WindowEventMap> = [
       "mousedown",
@@ -142,6 +158,7 @@ export default function InactivityGuard() {
 
     return () => {
       active = false;
+      window.removeEventListener("focus", checkOnFocus);
       events.forEach((eventName) =>
         window.removeEventListener(eventName, resetIdleTimer),
       );

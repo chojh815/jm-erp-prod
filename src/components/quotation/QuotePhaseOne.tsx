@@ -1,4 +1,5 @@
 "use client";
+import {quoteResponse} from "@/lib/quoteSession";
 import React from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import { type QuoteDocument } from "@/lib/generalQuoteRules";
@@ -8,7 +9,7 @@ export async function quoteRequest(url: string, body?: unknown, method = "POST")
   const response = await fetch(url, body === undefined ? { cache: "no-store" } : {
     method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  const data = await response.json();
+  const data = await quoteResponse(response);
   if (!response.ok || data.ok === false) throw new Error(data.error || "요청을 처리하지 못했습니다.");
   return data;
 }

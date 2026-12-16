@@ -3,6 +3,8 @@ import React from "react";
 import type { QuoteLine } from "@/lib/generalQuoteRules";
 import {
   braidOptions,
+  pasteLabels,
+  type ExtraColumn,
   newTiers,
   optionsOf,
   pasteLines,
@@ -10,10 +12,16 @@ import {
   type PackOption,
 } from "@/lib/quotePacks";
 
-type Preset = { name: string; options: PackOption[]; currency: string };
+type Preset = {
+  name: string;
+  unit?: string;
+  options: PackOption[];
+  currency: string;
+};
 const builtIn: Preset = {
   name: "Braid Charm · 2–5PC × 2종 · 1K",
   options: braidOptions,
+  unit: "pkg",
   currency: "CNY",
 };
 const button = "rounded border bg-white px-3 py-2 text-sm hover:bg-slate-50";
@@ -27,7 +35,7 @@ export default function PackTools({
 }: {
   line: QuoteLine;
   storageKey: string;
-  apply: (options: ReturnType<typeof newTiers>) => void;
+  apply: (options: ReturnType<typeof newTiers>, unit: string) => void;
   insert: (lines: QuoteLine[]) => void;
   remaining: number;
   currency: string;
@@ -37,6 +45,7 @@ export default function PackTools({
   const [status, setStatus] = React.useState("");
   const [presets, setPresets] = React.useState([builtIn]);
   const [selected, setSelected] = React.useState("");
+  const [extras, setExtras] = React.useState<ExtraColumn[]>([]);
   const local = line.cost?.currency || "CNY";
   function read() {
     const saved: Preset[] = JSON.parse(
@@ -61,7 +70,17 @@ export default function PackTools({
     const all = read();
     if (all.some((p) => p.name === label))
       throw Error("이미 있는 이름입니다. 새 이름을 입력해 주세요.");
-    const next = [...all, { name: label, options, currency: local }];
+    const next = [
+      ...all,
+      {
+        name: label,
+        options,
+        currency: local,
+        unit:
+          line.unit.trim() ||
+          (options.some((t) => t.pcs_per_pkg) ? "pkg" : "pc"),
+      },
+    ];
     localStorage.setItem(storageKey, JSON.stringify(next.slice(1)));
     setPresets(next);
     setSelected(label);
@@ -79,14 +98,41 @@ export default function PackTools({
       throw Error(
         "프리셋 원가 통화가 다릅니다. " + p.currency + " 원가에서 사용하세요.",
       );
+    const key = (t: PackOption) =>
+      JSON.stringify([
+        t.qty,
+        t.pcs_per_pkg,
+        t.pack_contents?.trim().toLowerCase() || "",
+        t.ship_from.trim(),
+      ]);
+    const byKey = new Map(p.options.map((t) => [key(t), t]));
+    const same =
+      line.tiers.length === p.options.length &&
+      new Set(line.tiers.map(key)).size === byKey.size &&
+      line.tiers.every((t) => byKey.has(key(t)));
     if (
       line.tiers.length &&
       !window.confirm(
-        "현재 행의 모든 옵션과 가격을 지우고 프리셋을 적용할까요?",
+        same
+          ? "옵션이 일치합니다. 기존 오퍼가와 보정 원가를 유지하고 포장비·추가 부자재 원가·단위를 적용할까요?"
+          : "옵션이 다릅니다. 현재 행의 모든 옵션과 가격을 지우고 프리셋을 적용할까요?",
       )
     )
       return;
-    apply(newTiers(p.options));
+    const tiers = same
+      ? line.tiers.map((t) => {
+          const option = byKey.get(key(t))!;
+          return {
+            ...t,
+            packaging_cost: option.packaging_cost,
+            accessory_cost: option.accessory_cost,
+          };
+        })
+      : newTiers(p.options);
+    apply(
+      tiers,
+      p.unit || (p.options.some((t) => t.pcs_per_pkg) ? "pkg" : line.unit),
+    );
     setText("");
     setStatus(p.options.length + "개 옵션을 적용했습니다.");
   }
@@ -130,10 +176,34 @@ export default function PackTools({
         Excel에서 아래 순서로 복사하세요. 원가는 포장비와 추가 부자재를 제외한
         개당 원가입니다.
       </p>
+      <p className="mt-2">
+        머리글을 포함하면 선택 열을 자동으로 찾습니다. 가격은 아래 옵션 순서대로
+        입력하세요.
+      </p>
+      <div className="flex flex-wrap gap-3 py-2">
+        머리글이 없을 때 추가할 열
+        {(Object.keys(pasteLabels) as ExtraColumn[]).map((key) => (
+          <label key={key}>
+            <input
+              type="checkbox"
+              checked={extras.includes(key)}
+              onChange={() =>
+                setExtras((prev) =>
+                  (Object.keys(pasteLabels) as ExtraColumn[]).filter((k) =>
+                    k === key ? !prev.includes(k) : prev.includes(k),
+                  ),
+                )
+              }
+            />{" "}
+            {pasteLabels[key]}
+          </label>
+        ))}
+      </div>
       <div className="my-2 flex overflow-x-auto whitespace-nowrap">
         {[
           "Style No",
           "원가 " + local,
+          ...extras.map((k) => pasteLabels[k]),
           ...line.tiers.map((t) =>
             [
               t.pcs_per_pkg && t.pcs_per_pkg + "PC",
@@ -163,7 +233,7 @@ export default function PackTools({
         type="button"
         onClick={() =>
           run(() => {
-            const rows = pasteLines(text, line);
+            const rows = pasteLines(text, line, extras);
             if (rows.length > remaining)
               throw Error("견적당 최대 100행까지 가능합니다.");
             insert(rows);

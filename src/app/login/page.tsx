@@ -28,8 +28,12 @@ export default function LoginPage() {
   const redirectAfterLogin = React.useCallback(() => {
     const redirectTo = params.get("redirectTo");
 
-    if (redirectTo) {
+    if (redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//") && !redirectTo.includes("\\") && new URL(redirectTo,location.origin).origin===location.origin) {
       // 특정 페이지에서 로그인으로 튕겨온 경우에는 원래 페이지로 되돌려 보냄
+      if(params.get("expired")==="1" && /^\/quotations(?:[/?#]|$)/.test(redirectTo)){
+        window.location.replace(redirectTo);
+        return;
+      }
       router.replace(redirectTo);
       return;
     }
@@ -40,6 +44,7 @@ export default function LoginPage() {
 
   // 이미 로그인 되어 있으면 바로 /home 으로 보냄
   React.useEffect(() => {
+    if(params.get("expired")==="1")return;
     const checkSession = async () => {
       const {
         data: { session },
@@ -51,7 +56,7 @@ export default function LoginPage() {
     };
 
     checkSession();
-  }, [supabase, redirectAfterLogin]);
+  }, [supabase, redirectAfterLogin,params]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

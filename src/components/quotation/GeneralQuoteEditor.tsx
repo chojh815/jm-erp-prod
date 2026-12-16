@@ -1,4 +1,5 @@
 "use client";
+import {quoteResponse,quoteExpiry} from "@/lib/quoteSession";
 import React from "react";
 import PackTools from "./PackTools";
 import {copyLine} from "@/lib/quotePacks";
@@ -62,7 +63,7 @@ function empty(): QuoteDocument {
 }
 async function json(url: string, init?: RequestInit) {
   const r = await fetch(url, { cache: "no-store", ...init }),
-    j = await r.json();
+    j = await quoteResponse(r);
   if (!r.ok || j.ok === false || j.success === false)
     throw new Error(j.error || "처리하지 못했습니다.");
   return j;
@@ -160,15 +161,28 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       if (token === seq.current) setBusy(false);
     }
   }
+  const returnKey = "jm-resume:"+userId+":"+(id||"new");
+  const returning = React.useRef("");
+  const redirected = React.useRef(false);
   React.useEffect(() => {
-    if (id) void load("", "");
+    if(!userId)return;
+    let resume;
+    try{
+      resume=JSON.parse(sessionStorage.getItem(returnKey)||"null");
+      returning.current=resume?.draftKey||"";
+    }catch{}
+    if (id) {
+      setSource(resume?.source||"");
+      void load(resume?.version||"",resume?.source||"");
+    }
     return () => {
       seq.current++;
     };
-  }, [id]);
+  }, [id,userId]);
   React.useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => {
+      if(redirected.current)return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -179,33 +193,56 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
     ["jm-quote",userId,id||"new",version,source,data?.revision||0].join(":") : "";
   const checked = React.useRef("");
   React.useEffect(()=>{
-    if(!draftKey || checked.current===draftKey || busy)return;
+    if(busy || (id && !data) || !userId)return;
+    if(!draftKey){
+      if(id && data && !editable){
+        try{sessionStorage.removeItem(returnKey);}catch{}
+        returning.current="";
+      }
+      return;
+    }
+    if(checked.current===draftKey)return;
     checked.current=draftKey;
     setDraftNote("");
     try{
+      const recover=returning.current===draftKey;
+      if(returning.current && !recover){
+        setDraftNote("서버 저장본이 변경되어 이전 임시본을 자동 적용하지 않았습니다.");
+      }
+      sessionStorage.removeItem(returnKey);
+      returning.current="";
       const raw=sessionStorage.getItem(draftKey);
       if(!raw||dirty)return;
       const draft=JSON.parse(raw);
-      if(window.confirm("이 탭에 저장하지 않은 견적이 있습니다. "+draft.at+" 임시본을 복원할까요?")){
+      if(recover || window.confirm("이 탭에 저장하지 않은 견적이 있습니다. "+draft.at+" 임시본을 복원할까요?")){
+        if(recover)setMessage("로그인 전 임시본을 복구했습니다. 확인 후 저장해 주세요.");
         setDoc(draft.doc);setDirty(true);setPricingRefresh(!!draft.refresh);
       }else sessionStorage.removeItem(draftKey);
     }catch{setDraftNote("임시본을 불러올 수 없습니다.");}
-  },[draftKey,busy,dirty]);
+  },[draftKey,busy,dirty,userId,editable,returnKey,id,data]);
   React.useEffect(()=>{
-    if(!dirty||!draftKey)return;
+    if(!userId)return;
     let written=false;
     const persist=()=>{
-      if(written)return;
+      if(written || !dirty || !draftKey)return;
       try{
         const at=new Date().toLocaleString("ko-KR");
         sessionStorage.setItem(draftKey,JSON.stringify({at,doc,refresh:pricingRefresh}));
         written=true;setDraftNote("이 탭에 임시 저장 · "+at);
       }catch{setDraftNote("임시 저장 실패 · 직접 저장해 주세요.");}
     };
+    const expire=()=>{
+      persist();
+      redirected.current=!dirty||written;
+      try{
+        sessionStorage.setItem(returnKey,JSON.stringify({version,source,draftKey:written?draftKey:""}));
+      }catch{}
+    };
+    window.addEventListener(quoteExpiry,expire);
     const timer=window.setTimeout(persist,600);
     window.addEventListener("pagehide",persist);
-    return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",persist);};
-  },[dirty,draftKey,doc,pricingRefresh]);
+    return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",persist);window.removeEventListener(quoteExpiry,expire);};
+  },[dirty,draftKey,doc,pricingRefresh,userId,returnKey,version,source]);
   function discardDraft(){
     try {if(draftKey)sessionStorage.removeItem(draftKey);} catch{}
     setDraftNote("");
@@ -1076,7 +1113,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
             </details>
             {editable && <PackTools line={l} storageKey={userId?"jm-packs:"+userId:""} currency={doc.header.currency}
               remaining={100-doc.lines.length+(blank?1:0)}
-              apply={tiers=>change(d=>{d.lines[i].tiers=tiers;})}
+              apply={(tiers,unit)=>change(d=>{d.lines[i].tiers=tiers;d.lines[i].unit=unit;})}
               insert={rows=>change(d=>{d.lines.splice(blank?i:i+1,blank?1:0,...rows);})}/>}
             <details className="space-y-2" open={l.tiers.length > 0 || undefined}>
               <summary className="text-sm font-medium">수량별 오퍼 / 팩 × MOQ ({doc.header.currency})</summary>

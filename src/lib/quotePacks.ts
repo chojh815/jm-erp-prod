@@ -82,6 +82,8 @@ export const braidOptions: PackOption[] = [
 ].flatMap((pack_contents) =>
   [2, 3, 4, 5].map((pcs_per_pkg) => ({
     qty: 1000,
+    packaging_cost: 0.97,
+    accessory_cost: pack_contents === "w/ 4 basic" ? 0.4 : 0,
     pcs_per_pkg,
     pack_contents,
     remarks: "",
@@ -89,52 +91,98 @@ export const braidOptions: PackOption[] = [
   })),
 );
 
-export function pasteLines(text: string, template: QuoteLine): QuoteLine[] {
+export const pasteLabels = {
+  description: "Description",
+  spec: "Material (스펙)",
+  mold_rmb: "금형비 (RMB)",
+};
+export type ExtraColumn = keyof typeof pasteLabels;
+type Column = ExtraColumn | "style" | "cost";
+function column(value: string): Column | undefined {
+  const v = value.toLowerCase().replace(/[\s._()/\-]/g, "");
+  if (/^(jm)?(style(no|number|#)?|스타일(번호)?)$/.test(v)) return "style";
+  if (/^(unitcost|cost|개당원가|원가|단위원가)(rmb|cny|usd)?$/.test(v))
+    return "cost";
+  if (/^(description|desc|품명|제품명|제품설명|설명)$/.test(v))
+    return "description";
+  if (/^(material(s)?(스펙|spec)?|spec(s)?|스펙|소재|재질|스펙옵션)$/.test(v))
+    return "spec";
+  if (/^(mou?ld(cost|fee)?|금형비)(rmb|cny)?$/.test(v)) return "mold_rmb";
+}
+export function pasteLines(
+  text: string,
+  template: QuoteLine,
+  extras: ExtraColumn[] = [],
+): QuoteLine[] {
   const options = optionsOf(template);
   validateOptions(options);
   const rows = text
     .replace(/\r/g, "")
     .split("\n")
-    .filter((row) => row.trim())
-    .map((row) => row.split("\t").map((x) => x.trim()));
-  if (
-    /^(style(\s*no\.?)?|스타일( 번호)?)$/i.test(rows[0]?.[0]) &&
-    /cost|원가/i.test(rows[0][1])
-  )
+    .filter((r) => r.trim())
+    .map((r) => r.split("\t").map((x) => x.trim()));
+  const headings = rows[0]?.map(column) ?? [];
+  const header = headings.includes("style") && headings.includes("cost");
+  let columns: (Column | undefined)[] = [
+    "style",
+    "cost",
+    ...extras,
+    ...options.map(() => undefined),
+  ];
+  if (header) {
+    columns = headings;
     rows.shift();
-  if (!rows.length || rows.length > 100)
+    const recognized = columns.filter(Boolean);
+    if (new Set(recognized).size !== recognized.length)
+      throw Error("중복된 열 이름을 확인해 주세요.");
+  } else if (!extras.length && rows[0]?.length === options.length + 5) {
+    columns.splice(2, 0, "description", "spec", "mold_rmb");
+  }
+  const prices = columns.flatMap((c, i) => (c ? [] : [i]));
+  if (prices.length !== options.length)
     throw Error(
-      "최대 100행까지 붙여넣을 수 있습니다. 입력한 표를 확인해 주세요.",
+      "머리글을 확인해 주세요. 옵션 가격 열은 " +
+        options.length +
+        "개여야 합니다.",
     );
+  if (!rows.length || rows.length > 100)
+    throw Error("1~100행까지 붙여넣을 수 있습니다.");
   return rows.map((row, i) => {
-    if (!row[0] || row[0].length > 200 || row.length !== options.length + 2)
+    const pos = i + (header ? 2 : 1) + "행 ";
+    const cell = (key: Column) => row[columns.indexOf(key)];
+    const style = cell("style");
+    if (!style || style.length > 200 || row.length !== columns.length)
       throw Error(
-        i +
-          1 +
-          "행 · 스타일과 원가, 옵션 가격 " +
-          options.length +
-          "개를 확인해 주세요.",
+        pos +
+          "· 스타일과 열 개수를 확인해 주세요. 필요한 열은 " +
+          columns.length +
+          "개입니다.",
       );
-    const numbers = row.slice(1).map((raw, j) => {
-      const v = raw.replace(/^[$¥￥]\s*/, "");
-      const n = Number(v.replace(/,/g, ""));
+    function number(index: number, price = false) {
+      const value = row[index].replace(/^[$¥￥]\s*/, "");
+      const n = Number(value.replace(/,/g, ""));
       if (
-        !/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/.test(v) ||
+        !/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?|\.\d+)$/.test(value) ||
         n > 1e10 ||
-        (j > 0 && n <= 0)
+        (price && n <= 0)
       )
-        throw Error(i + 1 + "행 " + (j + 2) + "열의 숫자를 확인해 주세요.");
+        throw Error(pos + (index + 1) + "열의 숫자를 확인해 주세요.");
       return n;
-    });
+    }
     const line = copyLine(template);
-    line.style_no = row[0];
+    line.style_no = style;
+    line.description = cell("description") ?? line.description;
+    line.spec = cell("spec") ?? line.spec;
+    line.mold_rmb = cell("mold_rmb")
+      ? number(columns.indexOf("mold_rmb"))
+      : null;
     line.cost = {
       source: "direct",
-      unit: numbers[0],
+      unit: number(columns.indexOf("cost")),
       currency: template.cost?.currency || "CNY",
       packaging: "excluded",
     };
-    line.tiers.forEach((t, k) => (t.offer_price = numbers[k + 1]));
+    line.tiers.forEach((t, k) => (t.offer_price = number(prices[k], true)));
     return line;
   });
 }
