@@ -893,9 +893,19 @@ test("draft outputs are visibly marked without changing the version, and sent ou
     const response = await excel.GET(input, ctx);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()));
-    const heading = workbook.getWorksheet("Quotation").getCell("A1").value;
+    const sheet = workbook.getWorksheet("Quotation");
     const html = renderToStaticMarkup(await pdf.default({ params: { id: Q }, searchParams: { version_id: V } }));
-    assert.equal(heading, status === "DRAFT" ? "QUOTATION — DRAFT" : "QUOTATION");
+    assert.equal(sheet.getCell("A1").value,"JM INTERNATIONAL");
+    assert.equal(sheet.getCell("A1").font.size,14);
+    assert.equal(sheet.getCell("A2").value,"QUOTATION");
+    assert.equal(sheet.getCell("A2").font.size,12);
+    const mark=sheet.getCell("I1");
+    assert.equal(mark.value,status==="DRAFT"?"DRAFT":null);
+    if(status==="DRAFT"){
+      assert.equal(mark.font.color.argb,"FFFF0000");
+      assert.equal(mark.font.bold,true);
+      assert.equal(mark.alignment.horizontal,"right");
+    }
     assert.equal(response.headers.get("content-disposition").includes("_DRAFT.xlsx"), status === "DRAFT");
     assert.equal(html.includes("— DRAFT"), status === "DRAFT");
   }
@@ -994,6 +1004,21 @@ test("buyer exports align shuffled, sparse packs, with dates and public mold fee
   assert.equal(sh.pageSetup.fitToWidth,1);
   assert.ok(sh.getCell("L4").value instanceof Date);
   assert.equal(sh.getCell("F8").value,"Initial only");
+  for(const address of ["A1","A2","A3","C3","A7","A10","D11","A17"]){
+    assert.notEqual(sh.getCell(address).fill?.pattern,"solid");
+    assert.equal(sh.getCell(address).font.color.argb,"FF000000");
+  }
+  for(const addr of ["A8","F8","I9","N8","J8","M9"]){
+    const c=sh.getCell(addr);
+    assert.equal(c.fill.fgColor.argb,/^[JM]/.test(addr)?"FFFBE5D6":"FFDDE6F0");
+    assert.equal(c.font.bold,true);
+    assert.equal(c.font.color.argb,"FF000000");
+  }
+  for(const addr of ["D10","E11","G12"]){
+    const c=sh.getCell(addr);
+    assert.equal(c.alignment.horizontal,"center");
+    for(const side of ["top","bottom","left","right"])assert.equal(c.border[side].style,"thin");
+  }
   assert.ok(sh.model.merges.includes("F8:I8"));
   assert.ok(sh.model.merges.includes("J8:M8"));
   assert.equal(sh.getCell("J8").value,"w/ 4 basic");

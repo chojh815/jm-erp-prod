@@ -140,16 +140,24 @@ export async function GET(
         footer: 0.1,
       },
     };
-    const navy = "FF183451",
-      light = "FFE7EFF6",
-      white = "FFFFFFFF";
+    const black = "FF000000",
+      sky = "FFDDE6F0",
+      peach = "FFFBE5D6";
+    const edge = { style: "thin", color: { argb: "FFBFBFBF" } } as const;
+    const grid = { top: edge, bottom: edge, left: edge, right: edge };
+    const center = {
+      horizontal: "center",
+      vertical: "middle",
+      wrapText: true,
+    } as const;
+    sheet.views = [{ showGridLines: false }];
     function band(
       r: number,
       a: number,
       b: number,
       value: string | Date | number,
-      bg = white,
-      fg = navy,
+      bg = "",
+      fg = black,
       size = 10,
       bold = false,
     ) {
@@ -157,7 +165,8 @@ export async function GET(
       const c = sheet.getCell(r, a);
       c.value = value;
       c.font = { name: "Calibri", size, bold, color: { argb: fg } };
-      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
+      if (bg)
+        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
       c.alignment = { vertical: "middle", wrapText: true, indent: 1 };
       if (value instanceof Date) c.numFmt = "yyyy-mm-dd";
       const width = widths.slice(a - 1, b).reduce((x, y) => x + y, 0);
@@ -175,31 +184,26 @@ export async function GET(
       row.height = Math.max(row.height || 0, (size + 4) * lines + 3);
       return c;
     }
-    band(
-      1,
-      1,
-      n,
-      draft ? "QUOTATION — DRAFT" : "QUOTATION",
-      navy,
-      white,
-      16,
-      true,
-    );
-    band(
-      2,
-      1,
-      n,
-      ["JM International", d.contact].filter(Boolean).join("     |     "),
-      white,
-      navy,
-      12,
-      true,
-    );
     const split = Math.min(n - 3, Math.ceil(n * 0.6));
+    band(1, 1, n - 2, "JM INTERNATIONAL", "", black, 14, true);
+    if (draft)
+      band(1, n - 1, n, "DRAFT", "", "FFFF0000", 12, true).alignment = {
+        horizontal: "right",
+        vertical: "middle",
+        indent: 1,
+      };
+    band(2, 1, split, "QUOTATION", "", black, 12, true);
+    if (d.contact)
+      band(2, split + 1, n, d.contact).alignment = {
+        horizontal: "right",
+        vertical: "middle",
+        wrapText: true,
+        indent: 1,
+      };
     layout.meta.forEach(([a, b, c, e], i) => {
-      band(i + 3, 1, 2, a, light, navy, 10, true);
+      band(i + 3, 1, 2, a, "", black, 10, true);
       band(i + 3, 3, split, b);
-      band(i + 3, split + 1, split + 2, c, light, navy, 10, true);
+      band(i + 3, split + 1, split + 2, c, "", black, 10, true);
       band(
         i + 3,
         split + 3,
@@ -211,49 +215,44 @@ export async function GET(
     for (const section of layout.sections) {
       const { columns, rows } = section;
       const double = columns.some((c) => c.sub);
-      band(r++, 1, n, section.caption, light, navy, 11, true);
+      band(r++, 1, n, section.caption, "", black, 11, true);
       const h = r++;
       if (double) r++;
       if (layout.sections.length === 1)
         sheet.pageSetup.printTitlesRow = "7:" + (r - 1);
+      let groupIndex = -1;
       columns.forEach((col, i) => {
         const span = headerSpan(columns, i);
-        const align = {
-          horizontal: "center",
-          vertical: "middle",
-          wrapText: true,
-        } as const;
+        if (span && col.sub) groupIndex++;
+        const fill = col.sub && groupIndex % 2 === 1 ? peach : sky;
         if (span) {
-          band(h, i + 1, i + span, col.title, navy, white, 10, true).alignment =
-            align;
+          const title = band(
+            h,
+            i + 1,
+            i + span,
+            col.title,
+            fill,
+            black,
+            10,
+            true,
+          );
+          title.alignment = center;
+          title.border = grid;
           if (double && !col.sub) sheet.mergeCells(h, i + 1, h + 1, i + 1);
         }
-        if (col.sub)
-          band(h + 1, i + 1, i + 1, col.sub, light, navy, 9, true).alignment =
-            align;
+        if (col.sub) {
+          const sub = band(h + 1, i + 1, i + 1, col.sub, fill, black, 9, true);
+          sub.alignment = center;
+          sub.border = grid;
+        }
       });
       for (const { index, cells } of rows) {
         const row = sheet.getRow(r);
         row.height = 45;
         cells.forEach((v, i) => {
-          const cell = band(
-            r,
-            i + 1,
-            i + 1,
-            v,
-            index % 2 ? "FFF3F7FA" : white,
-            navy,
-            10,
-            i === 1,
-          );
-          cell.alignment = {
-            vertical: "middle",
-            horizontal: i === 3 || i === 4 ? "left" : "center",
-            wrapText: true,
-          };
-          cell.border = {
-            bottom: { style: "thin", color: { argb: "FFD5E0EA" } },
-          };
+          const cell = band(r, i + 1, i + 1, v);
+          cell.alignment = center;
+          cell.border = grid;
           if (columns[i].money) cell.numFmt = "0.00";
         });
         const image = await resolvePhoto(photos[index]);
@@ -291,10 +290,10 @@ export async function GET(
       }
     }
     if (layout.total != null) {
-      band(r, 1, 8, "Total (" + d.currency + ")", light, navy, 11, true);
-      band(r++, 9, 9, layout.total, light, navy, 11, true).numFmt = "0.00";
+      band(r, 1, 8, "Total (" + d.currency + ")", "", black, 11, true);
+      band(r++, 9, 9, layout.total, "", black, 11, true).numFmt = "0.00";
     }
-    band(r++, 1, n, "Remarks", navy, white, 10, true);
+    band(r++, 1, n, "Remarks", "", black, 10, true);
     layout.remarks.forEach((note, i) => band(r++, 1, n, i + 1 + ". " + note));
     const bytes = await w.xlsx.writeBuffer();
     return new Response(new Uint8Array(bytes), {
