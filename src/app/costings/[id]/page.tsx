@@ -77,6 +77,7 @@ type OperationLineRow = {
 };
 
 type CostingImageRow = {
+  pending?: Blob;
   id: string;
   costing_id: string;
   image_url: string;
@@ -129,8 +130,19 @@ function splitCsv(s?: string | null): string[] {
 
 export default function CostingDetailPage() {
   const params = useParams<{ id: string }>();
+  return <CostingEditor key={params.id} id={params.id} />;
+}
+
+function CostingEditor({ id }: { id: string }) {
   const router = useRouter();
-  const id = params?.id as string;
+  const isNew = id === "draft";
+  const created = React.useRef<{ id: string; style: string } | null>(null);
+  const savingNow = React.useRef(false);
+  const previews = React.useRef(new Set<string>());
+  React.useEffect(() => {
+    const urls = previews.current;
+    return () => { urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
+  }, []);
 
   const supabase = React.useMemo(() => createSupabaseBrowserClient(), []);
 
@@ -140,10 +152,14 @@ export default function CostingDetailPage() {
 
   const [buyers, setBuyers] = React.useState<BuyerRow[]>([]);
 
-  const [header, setHeader] = React.useState<CostingHeaderRow>({ id });
+  const [header, setHeader] = React.useState<CostingHeaderRow>(
+    isNew ? { id: "", status: "DRAFT", stage: "SAMPLE", currency: "CNY" } : { id }
+  );
   const [priceDriver, setPriceDriver] = React.useState<"MARGIN" | "OFFER">("MARGIN");
-  const [materials, setMaterials] = React.useState<MaterialLineRow[]>([]);
-  const [operations, setOperations] = React.useState<OperationLineRow[]>([]);
+  const [materials, setMaterials] = React.useState<MaterialLineRow[]>(isNew
+    ? [{ row_index: 1, material_name: "", qty: 1, unit_cost_cny: 0 }] : []);
+  const [operations, setOperations] = React.useState<OperationLineRow[]>(isNew
+    ? [{ row_index: 1, operation_name: "", qty: 1, unit_cost_cny: 0 }] : []);
 
   // Images (max 3)
   // Supabase Storage bucket name (case-sensitive)
@@ -241,6 +257,7 @@ React.useEffect(() => {
         .order("company_name", { ascending: true });
       if (bErr) throw bErr;
       setBuyers((buyerRows ?? []) as BuyerRow[]);
+      if (isNew) return;
 
       // Header
       const { data: h, error: hErr } = await supabase
@@ -346,14 +363,23 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
   }
 
   async function saveAll() {
-    if (!window.confirm("Do you want to save this costing? Existing material and operation lines will be overwritten.")) return;
+    if (savingNow.current || imgBusy || loading) return;
+    if (!window.confirm(isNew ? "Save this new costing?" : "Do you want to save this costing? Existing material and operation lines will be overwritten.")) return;
+    savingNow.current = true;
+    let openingSavedRecord = false;
     setSaving(true);
     setError(null);
     try {
-      // 1) Header upsert
+      const firstSave = isNew && !created.current;
+      const costingId = isNew ? (created.current?.id ?? crypto.randomUUID()) : id;
       const headerPayload: any = {
         ...header,
-        id,
+        id: costingId,
+        ...(isNew ? {
+          base_currency: "CNY",
+          style_no: header.style_no?.trim() || created.current?.style ||
+            "TMP-" + new Date().toISOString().replace(/\D/g, "").slice(0, 14),
+        } : {}),
         currency: header.currency ?? "CNY",
         fx_cny_per_usd: fx > 0 ? fx : null,
         target_margin_pct: n(header.target_margin_pct, 0),
@@ -361,10 +387,12 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
         updated_at: new Date().toISOString(),
       };
 
-      const { error: upErr } = await supabase
-        .from("costing_headers")
-        .upsert(headerPayload, { onConflict: "id" });
+      const headers = supabase.from("costing_headers");
+      const { error: upErr } = firstSave
+        ? await headers.insert(headerPayload)
+        : await headers.upsert(headerPayload, { onConflict: "id" });
       if (upErr) throw upErr;
+      if (isNew) created.current = { id: costingId, style: headerPayload.style_no };
 
       // 2) Replace lines.
       // 현재 DB에서 is_deleted 같은 소프트삭제 컬럼이 없을 수 있어요.
@@ -372,12 +400,14 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
 
       // Materials
       {
-        const { error: delErr } = await supabase.from("costing_material_lines").delete().eq("costing_id", id);
-        if (delErr) throw delErr;
+        if (!firstSave) {
+          const { error: delErr } = await supabase.from("costing_material_lines").delete().eq("costing_id", costingId);
+          if (delErr) throw delErr;
+        }
 
         const matRows = materials
           .map((r) => ({
-            costing_id: id,
+            costing_id: costingId,
             material_name: r.material_name?.trim() ?? "",
             spec: r.spec ?? null,
             qty: n(r.qty, 1),
@@ -395,12 +425,14 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
 
       // Operations
       {
-        const { error: delErr } = await supabase.from("costing_operation_lines").delete().eq("costing_id", id);
-        if (delErr) throw delErr;
+        if (!firstSave) {
+          const { error: delErr } = await supabase.from("costing_operation_lines").delete().eq("costing_id", costingId);
+          if (delErr) throw delErr;
+        }
 
         const opRows = operations
           .map((r) => ({
-            costing_id: id,
+            costing_id: costingId,
             operation_name: r.operation_name?.trim() ?? "",
             spec: r.spec ?? null,
             qty: n(r.qty, 1),
@@ -416,13 +448,33 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
         }
       }
 
+      if (isNew) {
+        const rows = [];
+        for (const image of images) {
+          if (!image.pending) continue;
+          const path = `costings/${costingId}/${image.id}.webp`;
+          const image_url = await uploadPhoto(path, image.pending, true);
+          rows.push({ costing_id: costingId, image_url, storage_path: path,
+            sort_order: image.sort_order, is_primary: image.is_primary });
+        }
+        if (rows.length) {
+          const { error } = await supabase.from("costing_images").insert(rows);
+          if (error) throw error;
+        }
+        router.replace("/costings/" + costingId);
+        openingSavedRecord = true;
+        return;
+      }
       // reload for clean ids/order
       await loadAll();
       alert("Saved.");
     } catch (e: any) {
-      setError(e?.message ?? String(e));
+      setError((created.current ? "Costing created. Save again to finish. " : "") + (e?.message ?? String(e)));
     } finally {
-      setSaving(false);
+      if (!openingSavedRecord) {
+        savingNow.current = false;
+        setSaving(false);
+      }
     }
   }
 
@@ -523,6 +575,15 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
     })));
   }
 
+  async function uploadPhoto(path: string, blob: Blob, retry = false) {
+    const bucket = supabase.storage.from(BUCKET);
+    const up = await bucket.upload(path, blob, { contentType: "image/webp", upsert: false });
+    if (up.error && !(retry && Number((up.error as any).statusCode) === 409)) throw up.error;
+    const url = bucket.getPublicUrl(path).data?.publicUrl;
+    if (!url) throw new Error("Failed to get public URL (is bucket public?)");
+    return url;
+  }
+
   async function onPickImages(files: FileList | null) {
     if (!files || !files.length) return;
     if (imgBusy) return;
@@ -540,18 +601,18 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
       for (let i = 0; i < picked.length; i++) {
         const f = picked[i];
         const blob = await fileToWebpBlob(f, 1600, 0.82);
+        if (isNew) {
+          const url = URL.createObjectURL(blob);
+          previews.current.add(url);
+          const imageId = crypto.randomUUID();
+          setImages(prev => [...prev, { id: imageId, costing_id: "", pending: blob,
+            image_url: url, storage_path: "", sort_order: prev.length, is_primary: !prev.length }]);
+          continue;
+        }
         const safeName = (f.name || "image").replace(/[^a-zA-Z0-9._-]+/g, "_");
         const path = `costings/${id}/${Date.now()}_${i}_${safeName}.webp`;
 
-        const up = await supabase.storage.from(BUCKET).upload(path, blob, {
-          contentType: "image/webp",
-          upsert: false,
-        });
-        if (up.error) throw up.error;
-
-        const pub = supabase.storage.from(BUCKET).getPublicUrl(path);
-        const publicUrl = pub?.data?.publicUrl;
-        if (!publicUrl) throw new Error("Failed to get public URL (is bucket public?)");
+        const publicUrl = await uploadPhoto(path, blob);
 
         const nextOrder = images.length + i;
         const isPrimary = images.length === 0 && i === 0;
@@ -566,6 +627,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
         if (insErr) throw insErr;
       }
 
+      if (isNew) return;
       // Ensure exactly one primary if we added images to empty set
       await refreshImages();
       const hasPrimary = images.some((x) => x.is_primary);
@@ -583,6 +645,10 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
 
   async function setPrimary(imageId: string) {
     if (imgBusy) return;
+    if (isNew) {
+      setImages(prev => prev.map(img => ({ ...img, is_primary: img.id === imageId })));
+      return;
+    }
     setImgBusy(true);
     setError(null);
     try {
@@ -608,6 +674,14 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
     const row = images.find((x) => x.id === imageId);
     if (!row) return;
     if (!window.confirm("Do you want to delete this image?")) return;
+    if (isNew) {
+      URL.revokeObjectURL(row.image_url);
+      previews.current.delete(row.image_url);
+      setImages(prev => prev.filter(img => img.id !== imageId).map((img, index) => ({
+        ...img, sort_order: index, is_primary: row.is_primary ? index === 0 : img.is_primary,
+      })));
+      return;
+    }
 
     setImgBusy(true);
     setError(null);
@@ -659,6 +733,13 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
 
     const a = images[idx];
     const b = images[j];
+    if (isNew) {
+      const reordered = [...images];
+      reordered[idx] = { ...b, sort_order: idx };
+      reordered[j] = { ...a, sort_order: j };
+      setImages(reordered);
+      return;
+    }
 
     setImgBusy(true);
     setError(null);
@@ -683,16 +764,16 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <div className="text-2xl font-semibold">Costing</div>
-            <div className="text-sm text-muted-foreground">ID: {id}</div>
+            <div className="text-sm text-muted-foreground">{isNew ? "New costing · Unsaved" : "ID: " + id}</div>
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => router.back()}>
+            <Button variant="outline" onClick={() => router.back()} disabled={saving}>
               Back
             </Button>
-            <Button variant="outline" onClick={() => loadAll()} disabled={loading || saving}>
+            {!isNew && <Button variant="outline" onClick={() => loadAll()} disabled={loading || saving}>
               Refresh
-            </Button>
-            <Button onClick={() => saveAll()} disabled={loading || saving}>
+            </Button>}
+            <Button onClick={() => saveAll()} disabled={loading || saving || imgBusy}>
               {saving ? "Saving..." : "Save"}
             </Button>
           </div>
@@ -849,10 +930,10 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={imgBusy || images.length >= 3}
+                      disabled={saving || imgBusy || images.length >= 3}
                       onClick={() => fileInputRef.current?.click()}
                     >
-                      {imgBusy ? "Uploading..." : "Upload"}
+                      {isNew ? (imgBusy ? "Preparing..." : "Select photos") : (imgBusy ? "Uploading..." : "Upload")}
                     </Button>
 
                     <Button
@@ -882,7 +963,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
                   type="file"
                   accept="image/*"
                   multiple
-                  disabled={imgBusy || images.length >= 3}
+                  disabled={saving || imgBusy || images.length >= 3}
                   onChange={(e) => {
                     onPickImages(e.target.files);
                     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -919,7 +1000,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
                                   className="h-7 px-2 text-xs"
                                   variant={img.is_primary ? "default" : "outline"}
                                   onClick={() => setPrimary(img.id)}
-                                  disabled={imgBusy}
+                                  disabled={saving || imgBusy}
                                 >
                                   {img.is_primary ? "Primary" : "Set"}
                                 </Button>
@@ -930,7 +1011,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
                                     variant="outline"
                                     className="h-7 w-7 px-0"
                                     onClick={() => moveImage(img.id, -1)}
-                                    disabled={imgBusy || (img.sort_order ?? 0) === 0}
+                                    disabled={saving || imgBusy || (img.sort_order ?? 0) === 0}
                                     title="Move left"
                                   >
                                     ←
@@ -940,7 +1021,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
                                     variant="outline"
                                     className="h-7 w-7 px-0"
                                     onClick={() => moveImage(img.id, 1)}
-                                    disabled={imgBusy || (img.sort_order ?? 0) === images.length - 1}
+                                    disabled={saving || imgBusy || (img.sort_order ?? 0) === images.length - 1}
                                     title="Move right"
                                   >
                                     →
@@ -950,7 +1031,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
                                     variant="destructive"
                                     className="h-7 w-7 px-0"
                                     onClick={() => deleteImage(img.id)}
-                                    disabled={imgBusy}
+                                    disabled={saving || imgBusy}
                                     title="Delete"
                                   >
                                     ×
@@ -962,7 +1043,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
                       </div>
                     ) : (
                       <div className="text-sm text-muted-foreground border rounded-md p-3">
-                        No images yet. Click <b>Upload</b> to add (max 3).
+                        {isNew ? "Photos will upload when you save (max 3)." : "No images yet. Click Upload to add (max 3)."}
                       </div>
                     )}
 

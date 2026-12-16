@@ -176,38 +176,9 @@ export default function CostingsListPage() {
     });
   }, [rows, q]);
 
-  async function createNew() {
-    setError(null);
-    try {
-      const base = getRestBase();
-      const anon = getAnonKey();
-      const init = {
-        method: "POST",
-        headers: {
-          apikey: anon,
-          Authorization: `Bearer ${anon}`,
-          Prefer: "return=representation",
-        },
-        body: JSON.stringify({
-          style_no: `TMP-${new Date()
-            .toISOString()
-            .replace(/[-:TZ.]/g, "")
-            .slice(0, 14)}`,
-          status: "DRAFT",
-          stage: "SAMPLE",
-        }),
-      };
-
-      const data = await fetchJson(`${base}/costing_headers`, init);
-      const created = Array.isArray(data) ? data[0] : data;
-      const id = created?.id;
-      if (id) router.push(`/costings/${id}`);
-      else throw new Error("Created, but missing id");
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
-    }
+  function createNew() {
+    router.push("/costings/draft");
   }
-
 
 async function deleteRow(r: CostingListRow) {
   if (r.quotation_id || r.quotation_line_id) {

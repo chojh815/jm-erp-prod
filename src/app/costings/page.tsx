@@ -116,26 +116,9 @@ export default function CostingsListPage() {
     });
   }, [rows, q]);
 
-  async function createNew() {
-    setError(null);
-    try {
-      const tempStyle = `TMP-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}`;
-
-      const { data, error } = await supabase
-        .from('costing_headers')
-        .insert([{ style_no: tempStyle, stage: 'SAMPLE', status: 'DRAFT', currency: 'CNY', base_currency: 'CNY' }])
-        .select('id')
-        .single();
-
-      if (error) throw error;
-      const id = data?.id;
-      if (id) router.push(`/costings/${id}`);
-      else throw new Error('Created but missing id');
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
-    }
+  function createNew() {
+    router.push("/costings/draft");
   }
-
 
 async function deleteRow(r: CostingListRow) {
   if (r.quotation_id || r.quotation_line_id) return;
