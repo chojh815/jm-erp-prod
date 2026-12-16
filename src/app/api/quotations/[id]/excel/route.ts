@@ -8,15 +8,21 @@ async function workbookImage(value: string) {
   try {
     const url = new URL(value);
     const storage = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
-    if (url.origin !== storage.origin || !url.pathname.startsWith("/storage/v1/object/public/style-images/"))
+    if (url.origin !== storage.origin || !/^\/storage\/v1\/object\/public\/(style-images|costing-images)\//.test(url.pathname))
       return null;
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(4000) });
     const mime = response.headers.get("content-type")?.split(";")[0];
     const extension = mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpeg" : null;
-    if (!response.ok || !extension || Number(response.headers.get("content-length") || 0) > 2_000_000)
+    if (!response.ok || (!extension && mime !== "image/webp") || Number(response.headers.get("content-length") || 0) > 2_000_000)
       return null;
     const bytes = await response.arrayBuffer();
     if (bytes.byteLength > 2_000_000) return null;
+    if (!extension) {
+      const sharp = (await import("sharp")).default;
+      const png = await sharp(Buffer.from(bytes), { limitInputPixels: 25_000_000 })
+        .resize(300, 300, { fit: "inside", withoutEnlargement: true }).png().toBuffer();
+      return { base64: png.toString("base64"), extension: "png" as const };
+    }
     return { base64: Buffer.from(bytes).toString("base64"), extension } as const;
   } catch {
     return null;

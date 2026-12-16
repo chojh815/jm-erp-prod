@@ -259,7 +259,10 @@ insert into quotation_headers(id,quotation_no,status,buyer_name,subject) values(
   original.header.buyer_id = "66666666-6666-4666-8666-666666666666";
   original.lines[0].id = "77777777-7777-4777-8777-777777777777";
   original.lines[0].offer_price = null;
-  original.lines[0].cost = { source: "direct", currency: "CNY", unit: 4.53, packaging: "excluded" };
+  original.lines[0].image_url = "https://example.invalid/photo.webp";
+  original.lines[0].cost = { source: "costing", currency: "CNY", unit: 4.53, packaging: "excluded",
+    items: [{ id: "material", name: "Base", qty: 1, unit: 4.33 }, { id: "card", name: "Card", qty: 1, unit: 0.30 }],
+    adjustments: { card: 0.20 } };
   original.lines[0].tiers = [{ qty: 1000, pcs_per_pkg: 1, offer_price: 1.04 }];
   original.pricing = { fx: 6.5, target: 1.5, floor: 1.35 };
   original.evidence = [1];
@@ -288,6 +291,8 @@ insert into quotation_headers(id,quotation_no,status,buyer_name,subject) values(
   const copied = (await row("select document from quotation_versions where id=$1", [next.version_id])).document;
   assert.equal(copied.dispatch, undefined);
   assert.equal(copied.lines[0].tiers[0].offer_price, 1.04);
+  assert.deepEqual(copied.lines[0].cost, original.lines[0].cost);
+  assert.equal(copied.lines[0].image_url, original.lines[0].image_url);
   await assert.rejects(current("revise", fresh.version_id, 1, null, "stale source"), /최근 Rev/);
   await assert.rejects(db.query("delete from quotation_cost_evidence where quotation_id=$1", [fresh.quotation_id]), /permission denied/);
   assert.equal((await evidence(null, 1)).n, 1);

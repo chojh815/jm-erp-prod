@@ -156,6 +156,19 @@ export function compareQuotes(before: QuoteDocument, after: QuoteDocument) {
     for (const key of ["style_no", "buyer_item_no", "description", "spec", "qty", "unit", "offer_price", "target_price", "remarks", "discount_reason"] as const)
       adding(prefix + labels[key], old[key], line[key]);
     adding(prefix + "원가", old.cost && old.cost.unit + " " + old.cost.currency, line.cost && line.cost.unit + " " + line.cost.currency);
+    const breakdown = (cost: typeof line.cost) => {
+      const map = new Map<string, string>();
+      for (const item of cost?.items ?? []) {
+        const label = [item.kind, item.name, item.spec].filter(Boolean).join(" ");
+        let key = label, n = 1;
+        while (map.has(key)) key = label + " #" + (++n);
+        map.set(key, item.qty + " × " + (cost?.adjustments?.[item.id] ?? item.unit));
+      }
+      return map;
+    };
+    const from = breakdown(old.cost), to = breakdown(line.cost);
+    for (const key of new Set([...from.keys(), ...to.keys()]))
+      adding(prefix + key + " (수량 × 단가)", from.get(key), to.get(key));
     for (const tierId of new Set([...old.tiers, ...line.tiers].map((t) => t.id))) {
       const prior = old.tiers.find((t) => t.id === tierId), next = line.tiers.find((t) => t.id === tierId);
       const t = (next || prior)!;

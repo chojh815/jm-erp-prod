@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import { quotationAttachmentImageUrl, quotationLinePhoto } from "@/lib/quotationPhotos";
-import { DEFAULT_QUOTE_POLICY, packCost, quotePrice, sharedCostWarnings } from "@/lib/quotePricing";
+import { adjustCosting, costingTotal, DEFAULT_QUOTE_POLICY, packCost, quotePrice, sharedCostWarnings } from "@/lib/quotePricing";
 import { CostEvidence, PriceIndicator, compareQuotes, quoteRequest } from "./QuotePhaseOne";
 import {
   assertQuoteReady,
@@ -278,8 +278,12 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       setMessage(e.message);
     }
   }
-  async function importCosting(cid: string) {
+  async function importCosting(cid: string, target = costTarget) {
+    const previous = doc.lines.find((entry) => entry.id === target);
+    if (previous && Object.keys(previous.cost?.adjustments || {}).length &&
+        !window.confirm("이 행의 조정 단가를 새 Costing 원가로 교체할까요? 기존 오퍼가는 유지됩니다.")) return;
     setBusy(true);
+    setMessage("");
     try {
       const j = await json(
         "/api/quotations/costings?id=" + encodeURIComponent(cid),
@@ -291,9 +295,10 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
       const copy = j.line as QuoteLine;
       setDoc((d) => ({
         ...d,
-        lines: costTarget ? d.lines.map((entry) => entry.id === costTarget
-          ? { ...entry, cost: copy.cost, costing_id: cid, cost_request: { source: "costing" as const, id: cid } }
-          : entry) : [...d.lines.filter((l) => l.style_no.trim()), { ...copy, offer_price: null, cost_request: { source: "costing" as const, id: cid } }],
+        lines: target ? d.lines.map((entry) => entry.id === target
+          ? { ...entry, cost: copy.cost, internal: copy.internal, image_url: copy.image_url || entry.image_url,
+              costing_id: cid, cost_request: { source: "costing" as const, id: cid } }
+          : entry) : [...d.lines.filter((l) => l.style_no.trim()), { ...copy, cost_request: { source: "costing" as const, id: cid } }],
       }));
       setCostTarget("");
       setDirty(true);
@@ -809,6 +814,8 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         </div>
         {doc.lines.map((l, i) => {
           const photo = quotationLinePhoto(l, data?.files || []);
+          const cost = l.cost;
+          const items = cost?.items;
           const photoUrl = photo?.url || (photo?.file && id
             ? quotationAttachmentImageUrl(id, version, photo.file.id) : "");
           const savedLine = data?.revision > 0 && data.document.lines.some((entry: QuoteLine) => entry.id === l.id);
@@ -922,6 +929,54 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
               금액: {doc.header.currency}{" "}
               {(l.qty * (l.offer_price || 0)).toFixed(2)}
             </p>
+            {editable && l.costing_id && <button type="button" disabled={busy}
+              className="rounded border px-3 py-2 text-sm" onClick={() => void importCosting(l.costing_id!, l.id)}>
+              Costing 사진·원가 다시 불러오기
+            </button>}
+            {cost && items?.length ? (
+              <div className="space-y-2 rounded-lg border bg-slate-50 p-3 text-sm text-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong>견적용 원가 명세 · {cost.currency} / pc</strong>
+                  <span>원본 {costingTotal(items)} → <b>견적 원가 {cost.unit}</b></span>
+                </div>
+                <p className="text-xs text-slate-600">조정 단가를 비우면 원본 단가를 사용합니다. 원본 Costing과 오퍼가는 유지됩니다.</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[620px] bg-white text-right tabular-nums">
+                    <thead className="bg-slate-100"><tr>
+                      <th className="p-2 text-left">구분</th><th className="p-2 text-left">항목 / 규격</th>
+                      <th className="p-2">수량</th><th className="p-2">원본 단가</th>
+                      <th className="w-32 p-2">조정 단가</th><th className="p-2">적용 금액</th>
+                    </tr></thead>
+                    <tbody>{items.map((item) => {
+                      const adjusted = cost.adjustments?.[item.id];
+                      return <tr key={item.id} className={adjusted == null ? "border-t" : "border-t bg-amber-50"}>
+                        <td className="p-2 text-left">{item.kind}</td>
+                        <td className="p-2 text-left">{item.name} {item.spec}
+                          <div className="text-xs text-slate-500">{[item.supplier, item.note].filter(Boolean).join(" · ")}</div>
+                        </td>
+                        <td className="p-2">{item.qty}</td><td className="p-2">{item.unit}</td>
+                        <td className="p-2"><input className={cls + " text-right"} aria-label={item.name + " 조정 단가"}
+                          type="number" min="0" step="any" placeholder={String(item.unit)} value={adjusted ?? ""}
+                          onChange={(e) => {
+                            const input = e.target.value;
+                            if (Number(input) < 0 || Number(input) > 1e9) return;
+                            change((d) => {
+                              const current = d.lines[i].cost!;
+                              const next = { ...current.adjustments };
+                              if (input === "") delete next[item.id];
+                              else next[item.id] = Number(input);
+                              d.lines[i].cost = adjustCosting(current, next);
+                            });
+                          }} /></td>
+                        <td className="p-2 font-medium">{costingTotal([item], cost.adjustments)}</td>
+                      </tr>;
+                    })}</tbody>
+                  </table>
+                </div>
+                {l.internal.costing_snapshot?.remarks && <p>Costing 메모 · {l.internal.costing_snapshot.remarks}</p>}
+                {l.tiers.some(t => t.cost_override != null) && <p className="text-amber-800">보정 원가가 있는 MOQ는 보정 금액을 우선 적용합니다.</p>}
+              </div>
+            ) : l.costing_id ? <p className="text-sm text-amber-800">상세 원가가 없습니다. Costing에서 원가를 확인하고 다시 불러와 주세요.</p> : null}
             <details className="text-sm">
               <summary>내부 원가 근거 · {l.cost ? l.cost.currency + " " + l.cost.unit : "미입력"}</summary>
               <div className="mt-2 flex flex-wrap items-end gap-2">

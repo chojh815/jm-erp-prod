@@ -440,6 +440,75 @@ test("Costing creation copies actual saved offer, version, FX and margin, not fi
   assert.equal(l.internal.costing_snapshot.fx_cny_per_usd, 7.2);
   assert.equal(l.internal.costing_snapshot.target_margin_pct, 20);
 });
+test("Costing detail and photo follow the quote, draft edits stay internal and do not reprice", async () => {
+  fixture();
+  const h = tables.costing_headers[0];
+  Object.assign(h, { total_cost_local: 0, total_cost_usd: 0, remarks: "secret supplier", offer_usd: 1.4126 });
+  const row = { costing_id: C, qty: 1, unit_cost: 0, is_deleted: false };
+  tables.costing_material_lines = [{ ...row, id: L, material_name: "제품", unit_cost_cny: 4.5 }];
+  tables.costing_operation_lines = [
+    { ...row, id: U, operation_name: "포장", unit_cost_cny: 0.30 },
+    { ...row, id: B, operation_name: "카드", unit_cost_cny: 0.25 },
+    { ...row, id: Q, operation_name: "old", unit_cost_cny: 50, is_deleted: true },
+  ];
+  const photo = "https://example.invalid/primary.webp";
+  tables.costing_images = [
+    { costing_id: C, image_url: "https://example.invalid/second.webp", sort_order: 0 },
+    { costing_id: C, image_url: photo, sort_order: 1, is_primary: true },
+  ];
+  const copy = await server.copyCosting(C);
+  assert.equal(copy.image_url, photo);
+  assert.equal(copy.cost.unit, 5.05);
+  assert.equal(copy.cost.items.length, 3);
+  const key = copy.cost.items.find(i => i.name === "포장").id;
+  const input = { ...document(), lines: [copy] };
+  copy.cost.adjustments = { [key]: 0.2 };
+  copy.cost.unit = 999;
+  const v1 = await server.prepareQuote(input);
+  assert.equal(v1.lines[0].cost.unit, 4.95);
+  assert.equal(v1.lines[0].image_url, photo);
+  tables.costing_operation_lines[0].unit_cost_cny = 99;
+  tables.costing_images = [];
+  const edit = structuredClone(v1);
+  edit.lines[0].cost.adjustments[key] = 0.5;
+  const v2 = await server.prepareQuote(edit, v1);
+  assert.equal(v2.lines[0].cost.unit, 5.25);
+  assert.equal(v2.lines[0].offer_price, 1.4126);
+  assert.equal(v1.lines[0].cost.unit, 4.95);
+  assert.equal(v2.lines[0].image_url, photo);
+  const output = rules.commercialQuote(v2, "TEST", 2, "DRAFT");
+  assert.doesNotMatch(JSON.stringify(output), /secret supplier|포장|adjustments/);
+  for (const bad of [{ forged: 1 }, { [key]: -1 }, { [key]: "free" }]) {
+    edit.lines[0].cost.adjustments = bad;
+    await assert.rejects(server.prepareQuote(edit, v1), /조정 단가/);
+  }
+  edit.lines[0].cost.adjustments = {};
+  assert.equal((await server.prepareQuote(edit, v1)).lines[0].cost.unit, 5.05);
+  await assert.rejects(server.prepareQuote(input), /변경/);
+});
+
+test("Costing WebP photo embeds in the buyer workbook as PNG", async () => {
+  fixture();
+  const old = process.env.NEXT_PUBLIC_SUPABASE_URL, fetchBefore = global.fetch;
+  try {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://storage.invalid";
+    const photo = "https://storage.invalid/storage/v1/object/public/costing-images/costings/a.webp";
+    tables.quotation_versions[0].document.lines[0].image_url = photo;
+    const bytes = await require("sharp")({ create: { width: 6, height: 5, channels: 3, background: "red" } }).webp().toBuffer();
+    global.fetch = async url => {
+      assert.equal(String(url), photo);
+      return new Response(bytes, {headers: {"content-type":"image/webp"}});
+    };
+    const response = await excel.GET(new Request("http://test"), ctx);
+    const workbook = new (require("exceljs").Workbook)();
+    await workbook.xlsx.load(await response.arrayBuffer());
+    assert.equal(workbook.getWorksheet("Quotation").getImages().length, 1);
+  } finally {
+    global.fetch = fetchBefore;
+    if (old == null) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = old;
+  }
+});
 test("ambiguous Style No cannot silently choose a random costing version", async () => {
   fixture();
   tables.costing_headers.push({

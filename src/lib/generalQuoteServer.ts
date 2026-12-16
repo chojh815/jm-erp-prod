@@ -11,7 +11,7 @@ import {
   type QuoteDocument,
   type QuoteLine,
 } from "@/lib/generalQuoteRules";
-import { type QuoteCost } from "@/lib/quotePricing";
+import { adjustCosting, costingTotal, type CostingItem, type QuoteCost } from "@/lib/quotePricing";
 export { db, QuoteError };
 export async function quoteActor(
   action: "view" | "edit" | "create" | "delete" = "view",
@@ -324,29 +324,50 @@ export async function copyCosting(id: string): Promise<QuoteLine> {
       .maybeSingle(),
   );
   if (!c) throw new QuoteError("Costing이 없습니다.", 404);
-  const [materials, operations] = await Promise.all([
+  const [materials, operations, images] = await Promise.all([
     db.from("costing_material_lines").select("*").eq("costing_id", id),
     db.from("costing_operation_lines").select("*").eq("costing_id", id),
+    db.from("costing_images").select("image_url,is_primary,sort_order").eq("costing_id", id),
   ]);
+  const photo = developmentPhoto((checkDb(images) || []).slice().sort((a: any, b: any) =>
+    Number(!!b.is_primary) - Number(!!a.is_primary) || a.sort_order - b.sort_order
+  ).map((r: any) => r.image_url));
+  function rows(result: typeof materials, kind: CostingItem["kind"]): CostingItem[] {
+    return (checkDb(result) || []).filter((r: any) => !r.is_deleted)
+      .sort((a: any, b: any) => (a.row_index ?? a.line_no ?? 0) - (b.row_index ?? b.line_no ?? 0)
+        || String(a.id).localeCompare(String(b.id)))
+      .map((r: any) => ({
+        id: kind + ":" + r.id, kind, name: String(r.material_name || r.operation_name || ""),
+        spec: r.spec || "", supplier: r.supplier_name || r.supplier || r.vendor_name || "",
+        note: r.note || "", qty: Number(r.qty ?? 1),
+        unit: Number(r.unit_cost_cny ?? (r.currency && r.currency !== "CNY" ? NaN : r.unit_cost ?? 0)),
+      }));
+  }
+  const items = [...rows(materials, "자재"), ...rows(operations, "공정")];
+  if (items.some(x => !Number.isFinite(x.qty) || x.qty < 0 || !Number.isFinite(x.unit) || x.unit < 0))
+    throw new QuoteError("Costing의 수량과 CNY 단가를 확인해 주세요.");
   const base = String(c.base_currency || c.default_currency || c.currency || "CNY").toUpperCase();
   const local = value(c.total_cost_local);
   const usd = value(c.total_cost_usd);
-  const cost: QuoteCost | undefined = local != null && local > 0 && (base === "USD" || base === "CNY")
+  const cost: QuoteCost | undefined = items.length
+    ? { source: "costing", currency: "CNY", unit: costingTotal(items), items, packaging: "unknown" }
+    : local != null && local > 0 && (base === "USD" || base === "CNY")
     ? { source: "costing", currency: base, unit: local, packaging: "unknown" }
     : usd != null && usd > 0 ? { source: "costing", currency: "USD", unit: usd, packaging: "unknown" } : undefined;
   if (cost) Object.assign(cost, {
     source_id: id, source_updated_at: c.updated_at, copied_at: new Date().toISOString(),
-    details: { version: c.version, base_qty: c.base_qty, materials: (checkDb(materials) || []).filter((r: any) => !r.is_deleted), operations: (checkDb(operations) || []).filter((r: any) => !r.is_deleted) },
+    details: { version: c.version, base_qty: c.base_qty },
   });
   return {
     id: randomUUID(),
     style_no: c.style_no || "",
+    image_url: photo,
     description: "",
     qty: 1,
     unit: "pc",
     offer_price: value(c.offer_usd ?? c.offer_price_usd),
     target_price: null,
-    remarks: c.remarks || "",
+    remarks: "",
     costing_id: c.id,
     cost,
     internal: { costing_snapshot: c, copied_at: new Date().toISOString() },
@@ -410,6 +431,9 @@ export async function prepareQuote(value: any, current?: QuoteDocument) {
       l.costing_id = copy.costing_id;
       l.internal = copy.internal;
       l.cost = copy.cost;
+      l.image_url = copy.image_url || l.image_url;
+      if (raw.cost?.items && JSON.stringify(raw.cost.items) !== JSON.stringify(copy.cost?.items))
+        throw new QuoteError("Costing 상세 내역이 변경되었습니다. 다시 불러와 주세요.", 409);
       const expected = raw.internal?.costing_snapshot;
       if (expected && (expected.updated_at !== copy.internal.costing_snapshot.updated_at ||
         Number(expected.version) !== Number(copy.internal.costing_snapshot.version)))
@@ -419,6 +443,15 @@ export async function prepareQuote(value: any, current?: QuoteDocument) {
     } else if (prior) {
       l.internal = prior.internal || {};
       if (!l.cost && raw?.cost?.source === prior.cost?.source) l.cost = prior.cost;
+    }
+    if (l.cost?.source === "costing" && l.cost.items?.length) {
+      const changes = raw.cost?.adjustments ?? l.cost.adjustments ?? {};
+      const ids = new Set(l.cost.items.map(x => x.id));
+      if (typeof changes !== "object" || Array.isArray(changes) ||
+          Object.entries(changes).some(([id, n]) => !ids.has(id) || typeof n !== "number" ||
+            !Number.isFinite(n) || n < 0 || n > 1e9))
+        throw new QuoteError("견적의 원가 항목과 조정 단가를 확인해 주세요.");
+      l.cost = adjustCosting(l.cost, changes);
     }
     if (l.cost && ["included", "excluded", "unknown"].includes(raw?.cost?.packaging))
       l.cost = { ...l.cost, packaging: raw.cost.packaging };

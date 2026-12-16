@@ -1,6 +1,8 @@
 export type QuotePolicy = { fx: number; target: number; floor: number };
 export const DEFAULT_QUOTE_POLICY: QuotePolicy = { fx: 6.5, target: 1.5, floor: 1.35 };
 export type QuoteCost = {
+  items?: CostingItem[];
+  adjustments?: Record<string, number>;
   source: "direct" | "development" | "costing";
   currency: "CNY" | "USD";
   unit: number;
@@ -10,6 +12,27 @@ export type QuoteCost = {
   copied_at?: string;
   details?: unknown;
 };
+export type CostingItem = {
+  id: string;
+  kind: "자재" | "공정";
+  name: string;
+  spec: string;
+  supplier: string;
+  note: string;
+  qty: number;
+  unit: number;
+};
+
+// Same CNY per-piece basis as the Costing editor. Keep source rows immutable.
+export function costingTotal(items: CostingItem[], adjustments: Record<string, number> = {}) {
+  return Number(items.reduce((sum, item) =>
+    sum + item.qty * (adjustments[item.id] ?? item.unit), 0).toFixed(8));
+}
+
+export function adjustCosting(cost: QuoteCost, adjustments: Record<string, number>): QuoteCost {
+  if (!cost.items?.length) return cost;
+  return { ...cost, adjustments, unit: costingTotal(cost.items, adjustments) };
+}
 export type PackPrice = {
   pcs_per_pkg?: number;
   pack_contents?: string;
