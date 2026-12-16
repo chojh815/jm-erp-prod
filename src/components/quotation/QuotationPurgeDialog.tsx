@@ -30,6 +30,7 @@ export default function QuotationPurgeDialog({
   const submitting = React.useRef(false),
     previewSequence = React.useRef(0),
     field = React.useId();
+  if (process.env.NEXT_PUBLIC_QUOTATION_TEST_MODE !== "true") return null;
   async function request(url: string, init?: RequestInit) {
     const r = await fetch(url, { cache: "no-store", ...init }),
       j = await r.json();

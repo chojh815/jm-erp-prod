@@ -1,5 +1,7 @@
 "use client";
 import React from "react";
+import PackTools from "./PackTools";
+import {copyLine} from "@/lib/quotePacks";
 import QuotationPurgeDialog from "./QuotationPurgeDialog";
 import { useRouter } from "next/navigation";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -66,6 +68,8 @@ async function json(url: string, init?: RequestInit) {
   return j;
 }
 export default function GeneralQuoteEditor({ id }: { id?: string }) {
+  const [userId,setUserId]=React.useState("");
+  const [draftNote,setDraftNote]=React.useState("");
   const [createAllowed, setCreateAllowed] = React.useState(false);
   const [admin, setAdmin] = React.useState(false);
   const [settingsBuyer, setSettingsBuyer] = React.useState("");
@@ -100,6 +104,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
   React.useEffect(() => {
     void json("/api/quotations/bootstrap")
       .then((j) => {
+        setUserId(j.userId||"");
         setBuyers(j.buyers || []);
         setCreateAllowed(j.canCreate === true);
         setAdmin(j.canManagePricing === true);
@@ -116,10 +121,10 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
     return () => { active = false; };
   }, [admin, settingsBuyer]);
   React.useEffect(() => {
-    if (id) return;
+    if (id || doc.pricing) return;
     let active = true;
     void quoteRequest("/api/quotations/pricing?buyer=" + (doc.header.buyer_id || ""))
-      .then((r) => { if (active) setDoc((d) => ({ ...d, pricing: r.policy })); })
+      .then((r) => { if (active) setDoc((d) => d.pricing ? d : ({ ...d, pricing: r.policy })); })
       .catch((e) => { if (active) setMessage(e.message); });
     return () => { active = false; };
   }, [id, doc.header.buyer_id]);
@@ -170,6 +175,42 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  const draftKey = editable && userId && (!id || version) ?
+    ["jm-quote",userId,id||"new",version,source,data?.revision||0].join(":") : "";
+  const checked = React.useRef("");
+  React.useEffect(()=>{
+    if(!draftKey || checked.current===draftKey || busy)return;
+    checked.current=draftKey;
+    setDraftNote("");
+    try{
+      const raw=sessionStorage.getItem(draftKey);
+      if(!raw||dirty)return;
+      const draft=JSON.parse(raw);
+      if(window.confirm("이 탭에 저장하지 않은 견적이 있습니다. "+draft.at+" 임시본을 복원할까요?")){
+        setDoc(draft.doc);setDirty(true);setPricingRefresh(!!draft.refresh);
+      }else sessionStorage.removeItem(draftKey);
+    }catch{setDraftNote("임시본을 불러올 수 없습니다.");}
+  },[draftKey,busy,dirty]);
+  React.useEffect(()=>{
+    if(!dirty||!draftKey)return;
+    let written=false;
+    const persist=()=>{
+      if(written)return;
+      try{
+        const at=new Date().toLocaleString("ko-KR");
+        sessionStorage.setItem(draftKey,JSON.stringify({at,doc,refresh:pricingRefresh}));
+        written=true;setDraftNote("이 탭에 임시 저장 · "+at);
+      }catch{setDraftNote("임시 저장 실패 · 직접 저장해 주세요.");}
+    };
+    const timer=window.setTimeout(persist,600);
+    window.addEventListener("pagehide",persist);
+    return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",persist);};
+  },[dirty,draftKey,doc,pricingRefresh]);
+  function discardDraft(){
+    try {if(draftKey)sessionStorage.removeItem(draftKey);} catch{}
+    setDraftNote("");
+    setDirty(false);
+  }
   function change(fn: (d: QuoteDocument) => void) {
     if (!editable || busy) return;
     setDoc((current) => {
@@ -203,12 +244,17 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
             "PUT",
           )
         : await send("/api/quotations/create", { document: doc });
-      setDirty(false);
+      discardDraft();
       if (!id) {
         router.replace("/quotations/" + result.id);
         return;
       }
-      await load(version, source);
+      if(result.document && result.version_id===version && result.revision>data.revision && !data.legacy){
+        setDoc(result.document);
+        setData({...data,document:result.document,revision:result.revision,
+          version:{...data.version,revision:result.revision}});
+        setPricingRefresh(false);setCurrencyConfirm(false);setAck(false);setCompare(null);
+      }else await load(version,source);
       setMessage("견적과 모든 단가·MOQ를 함께 저장했습니다.");
     } catch (e: any) {
       setMessage(e.message);
@@ -457,6 +503,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           <h1 className="text-2xl font-semibold">
             {id ? data?.quotation.quotation_no || "Quotation" : "New Quotation"}
           </h1>
+          {draftNote && <p className="text-sm text-slate-600">{draftNote}</p>}
           <p className="text-sm text-muted-foreground">
             {data?.quotation.archived_at
               ? "보관된 견적 · 조회 전용"
@@ -479,7 +526,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 !dirty ||
                 window.confirm("저장하지 않은 변경을 버리시겠습니까?")
               )
-                router.push("/quotations");
+                {discardDraft();router.push("/quotations");}
             }}
           >
             Back
@@ -493,7 +540,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                   !dirty ||
                   window.confirm("변경을 버리고 다시 불러오시겠습니까?")
                 )
-                  void load();
+                  {discardDraft();void load();}
               }}
             >
               Reload
@@ -547,6 +594,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 !window.confirm("변경을 버리고 버전을 바꾸시겠습니까?")
               )
                 return;
+              discardDraft();
               setSource("");
               void load(e.target.value, "");
             }}
@@ -680,6 +728,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 const buyer = e.target.value || null;
                 change((d) => {
                   d.header.buyer_id = buyer;
+                  if(!id) delete d.pricing;
                   const b = buyers.find((b) => b.id === buyer);
                   d.header.buyer_name = b?.name || "";
                 });
@@ -818,6 +867,9 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           const items = cost?.items;
           const photoUrl = photo?.url || (photo?.file && id
             ? quotationAttachmentImageUrl(id, version, photo.file.id) : "");
+          const matrix=l.tiers.some(t=>t.pcs_per_pkg);
+          const blank=!l.style_no && !l.cost && !l.costing_id && !l.buyer_item_no && !l.mold_rmb && !photoUrl &&
+            l.offer_price==null && l.target_price==null && !l.tiers.some(t=>t.offer_price!=null||t.cost_override!=null);
           const savedLine = data?.revision > 0 && data.document.lines.some((entry: QuoteLine) => entry.id === l.id);
           return (
           <section key={l.id} className="space-y-3 rounded border p-4">
@@ -848,6 +900,12 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                   )}
                 </div>
               </div>
+              <button type="button" className="ml-auto rounded border px-3 text-sm" disabled={doc.lines.length>=100}
+                onClick={()=>{
+                  const copied=copyLine(l);
+                  change(d=>{d.lines.splice(i+1,0,copied);});
+                  requestAnimationFrame(()=>document.getElementById("style-"+copied.id)?.focus());
+                }}>이 행 복사</button>
               <button
                 className="text-sm text-red-700"
                 onClick={() =>
@@ -867,8 +925,9 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 ["spec", "스펙 / 옵션", "text"],
                 ["qty", "Qty", "number"],
                 ["unit", "단위", "text"],
-                ["offer_price", "최종 오퍼 / " + l.unit, "number"],
-                ["target_price", "바이어 타깃가", "number"],
+                ["mold_rmb", "금형비 (RMB · 일회성)", "number"],
+                ...(matrix ? [] : [["offer_price", "최종 오퍼 / " + l.unit, "number"],
+                ["target_price", "바이어 타깃가", "number"]]),
               ].map(([key, label, type]) => (
                 <label key={key} className="text-sm">
                   {label}
@@ -877,6 +936,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                     min={type === "number" ? 0 : undefined}
                     step="any"
                     className={cls}
+                    id={key==="style_no"?"style-"+l.id:undefined}
                     value={(l as any)[key] ?? ""}
                     onChange={(e) => {
                       const next = e.target.value;
@@ -896,8 +956,8 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-3 text-sm">
-              <PriceIndicator result={priceInfo(l)} />
-              {l.offer_price == null && priceInfo(l)?.target != null && <button type="button" className="underline" onClick={() => {
+              {!matrix && <PriceIndicator result={priceInfo(l)} />}
+              {!matrix && l.offer_price == null && priceInfo(l)?.target != null && <button type="button" className="underline" onClick={() => {
                 change((d) => { d.lines[i].offer_price = priceInfo(l)!.target; });
               }}>목표가를 오퍼에 입력</button>}
               {duplicateCosts.has(l.id) && <span className="rounded bg-amber-100 px-2 py-1 text-amber-900">같은 원가 다른 가격</span>}
@@ -925,10 +985,10 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 }
               />
             </label>
-            <p className="text-sm font-medium">
+            {!matrix && <p className="text-sm font-medium">
               금액: {doc.header.currency}{" "}
               {(l.qty * (l.offer_price || 0)).toFixed(2)}
-            </p>
+            </p>}
             {editable && l.costing_id && <button type="button" disabled={busy}
               className="rounded border px-3 py-2 text-sm" onClick={() => void importCosting(l.costing_id!, l.id)}>
               Costing 사진·원가 다시 불러오기
@@ -977,12 +1037,12 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 {l.tiers.some(t => t.cost_override != null) && <p className="text-amber-800">보정 원가가 있는 MOQ는 보정 금액을 우선 적용합니다.</p>}
               </div>
             ) : l.costing_id ? <p className="text-sm text-amber-800">상세 원가가 없습니다. Costing에서 원가를 확인하고 다시 불러와 주세요.</p> : null}
-            <details className="text-sm">
+            <details className="text-sm" open={matrix && !l.cost ? true : undefined}>
               <summary>내부 원가 근거 · {l.cost ? l.cost.currency + " " + l.cost.unit : "미입력"}</summary>
               <div className="mt-2 flex flex-wrap items-end gap-2">
                 <button type="button" className="rounded border px-3 py-2" onClick={() => void importDevelopment(l)}>PD 원가 복사</button>
                 <button type="button" className="rounded border px-3 py-2" onClick={() => change((d) => {
-                  d.lines[i].cost = { source: "direct", currency: l.cost?.currency || "CNY", unit: l.cost?.unit ?? 0, packaging: l.cost?.packaging || "unknown" };
+                  d.lines[i].cost = { source: "direct", currency: l.cost?.currency || "CNY", unit: l.cost?.unit ?? 0, packaging: l.cost?.packaging || (l.tiers.some(t=>t.packaging_cost)?"excluded":"unknown") };
                   d.lines[i].costing_id = null;
                   delete d.lines[i].cost_request;
                 })}>직접 입력</button>
@@ -1014,9 +1074,13 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                   "—"}
               </p>
             </details>
+            {editable && <PackTools line={l} storageKey={userId?"jm-packs:"+userId:""} currency={doc.header.currency}
+              remaining={100-doc.lines.length+(blank?1:0)}
+              apply={tiers=>change(d=>{d.lines[i].tiers=tiers;})}
+              insert={rows=>change(d=>{d.lines.splice(blank?i:i+1,blank?1:0,...rows);})}/>}
             <details className="space-y-2" open={l.tiers.length > 0 || undefined}>
               <summary className="text-sm font-medium">수량별 오퍼 / 팩 × MOQ ({doc.header.currency})</summary>
-              {l.tiers.some((tier) => tier.pcs_per_pkg) && <div className="overflow-x-auto">
+              {matrix && <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead><tr><th className="border p-2 text-left">PCS / PKG</th>
                     {[...new Set(l.tiers.filter((t) => t.pcs_per_pkg).map((t) => t.qty))].sort((a, b) => a - b)
@@ -1029,7 +1093,13 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                           {l.tiers.filter((t) => t.pcs_per_pkg === pcs && t.qty === qty).map((t) => (
                             <div key={t.id} className="flex flex-wrap items-center gap-2">
                               {(t.pack_contents || t.ship_from) && <span>{[t.pack_contents, t.ship_from].filter(Boolean).join(" · ")}</span>}
-                              <strong>{t.offer_price == null ? "—" : t.offer_price.toFixed(2)}</strong>
+                              <input aria-label={[l.style_no,pcs+"PC",t.pack_contents,t.ship_from,qty,"오퍼"].join(" ")}
+                                className="w-28 rounded border p-2 text-right tabular-nums" type="number" min="0" step="any"
+                                value={t.offer_price??""} onChange={e=>{
+                                  const value=e.target.value;
+                                  change(d=>{d.lines[i].tiers.find(x=>x.id===t.id)!.offer_price=value===""?null:Number(value);});
+                                }}/>
+                              <span className="text-xs text-slate-600">팩 원가 {l.cost?.currency} {packCost(l.cost,t)??"—"}</span>
                               <PriceIndicator result={priceInfo(l, t)} />
                             </div>
                           ))}
@@ -1039,19 +1109,19 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                   ))}</tbody>
                 </table>
               </div>}
+              {matrix && <p className="text-xs text-slate-600">팩 원가 = 개당 원가 × PCS + 포장비 + 추가 부자재 원가 ({l.cost?.currency||"CNY"}). 보정 원가가 있으면 그 값을 사용합니다. 금형비는 별도입니다.</p>}
               {l.tiers.map((t, j) => (
                 <div key={t.id} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {[
                     ["qty", "MOQ", "number"],
                     ["pcs_per_pkg", "PCS / PKG", "number"],
                     ["pack_contents", "팩 구성 / 옵션", "text"],
-                    ...(t.pcs_per_pkg ? [["packaging_cost", "팩 포장비", "number"], ["cost_override", "팩 보정 원가", "number"]] : []),
+                    ...(t.pcs_per_pkg ? [["packaging_cost", "팩 포장비", "number"], ["accessory_cost", "추가 부자재 원가 / 팩", "number"], ["cost_override", "팩 보정 원가", "number"]] : []),
                     ["offer_price", "최종 단가", "number"],
                     ["ship_from", "선적지", "text"],
                     ["remarks", "비고", "text"],
                   ].map(([key, label, type]) => (
-                    <input
-                      key={key}
+                    <label key={key} className="text-xs text-slate-600">{label}<input
                       aria-label={label}
                       placeholder={label}
                       type={type}
@@ -1069,7 +1139,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                               : e.target.value;
                         })
                       }
-                    />
+                    /></label>
                   ))}
                   <button
                     className="rounded border text-sm"
@@ -1203,7 +1273,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
         )}
         <span className="text-sm text-muted-foreground">
           {dirty
-            ? "저장하지 않은 변경이 있습니다."
+            ? draftNote || "저장하지 않은 변경이 있습니다."
             : !editable
               ? "발송/확정본 또는 보관된 견적은 조회 전용입니다."
               : "저장된 같은 가격으로 화면·PDF·Excel을 표시합니다."}

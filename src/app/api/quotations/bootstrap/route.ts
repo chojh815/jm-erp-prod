@@ -83,6 +83,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       buyers,
+      userId: actor.user.id,
       canCreate: actor.permissions.includes("dev.costings.create"),
       canEdit: actor.permissions.includes("dev.costings.edit"),
       canManagePricing: actor.role === "admin" && actor.permissions.includes("dev.costings.edit"),

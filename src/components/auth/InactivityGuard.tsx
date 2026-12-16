@@ -13,9 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-const IDLE_LIMIT_MS = 30 * 60 * 1000;
 const WARNING_MS = 5 * 60 * 1000;
-const WARNING_START_MS = IDLE_LIMIT_MS - WARNING_MS;
 
 function formatRemaining(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60);
@@ -25,16 +23,25 @@ function formatRemaining(totalSeconds: number) {
 
 export default function InactivityGuard() {
   const pathname = usePathname();
+  const idleMinutes = pathname?.startsWith("/quotations/") ? 90 : 30;
   const router = useRouter();
 
   const supabase = React.useMemo(() => createSupabaseBrowserClient(), []);
-  const warningTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const logoutTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const countdownRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const warningTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const logoutTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const countdownRef = React.useRef<ReturnType<typeof setInterval> | null>(
+    null,
+  );
   const signingOutRef = React.useRef(false);
 
   const [warningOpen, setWarningOpen] = React.useState(false);
-  const [remainingSeconds, setRemainingSeconds] = React.useState(WARNING_MS / 1000);
+  const [remainingSeconds, setRemainingSeconds] = React.useState(
+    WARNING_MS / 1000,
+  );
 
   const clearTimers = React.useCallback(() => {
     if (warningTimerRef.current) clearTimeout(warningTimerRef.current);
@@ -57,7 +64,9 @@ export default function InactivityGuard() {
       // ignore and continue redirecting to login
     } finally {
       setWarningOpen(false);
-      router.replace(`/login?redirectTo=${encodeURIComponent(pathname || "/home")}`);
+      router.replace(
+        `/login?redirectTo=${encodeURIComponent(pathname || "/home")}`,
+      );
       router.refresh();
       signingOutRef.current = false;
     }
@@ -74,15 +83,18 @@ export default function InactivityGuard() {
   const scheduleTimers = React.useCallback(() => {
     clearTimers();
 
-    warningTimerRef.current = setTimeout(() => {
-      setWarningOpen(true);
-      startCountdown();
-    }, WARNING_START_MS);
+    warningTimerRef.current = setTimeout(
+      () => {
+        setWarningOpen(true);
+        startCountdown();
+      },
+      idleMinutes * 60000 - WARNING_MS,
+    );
 
     logoutTimerRef.current = setTimeout(() => {
       void performSignOut();
-    }, IDLE_LIMIT_MS);
-  }, [clearTimers, performSignOut, startCountdown]);
+    }, idleMinutes * 60000);
+  }, [clearTimers, performSignOut, startCountdown, idleMinutes]);
 
   const resetIdleTimer = React.useCallback(() => {
     if (pathname === "/login" || signingOutRef.current || warningOpen) return;
@@ -96,6 +108,7 @@ export default function InactivityGuard() {
   }, [scheduleTimers]);
 
   React.useEffect(() => {
+    if (warningOpen) return;
     if (pathname === "/login") {
       clearTimers();
       setWarningOpen(false);
@@ -124,18 +137,25 @@ export default function InactivityGuard() {
     ];
 
     events.forEach((eventName) =>
-      window.addEventListener(eventName, resetIdleTimer, { passive: true })
+      window.addEventListener(eventName, resetIdleTimer, { passive: true }),
     );
 
     return () => {
       active = false;
       events.forEach((eventName) =>
-        window.removeEventListener(eventName, resetIdleTimer)
+        window.removeEventListener(eventName, resetIdleTimer),
       );
-      clearTimers();
     };
-  }, [clearTimers, pathname, resetIdleTimer, scheduleTimers, supabase]);
+  }, [
+    clearTimers,
+    pathname,
+    resetIdleTimer,
+    scheduleTimers,
+    supabase,
+    warningOpen,
+  ]);
 
+  React.useEffect(() => clearTimers, [clearTimers]);
   if (pathname === "/login") return null;
 
   return (
@@ -144,8 +164,8 @@ export default function InactivityGuard() {
         <DialogHeader>
           <DialogTitle>Session Timeout Warning</DialogTitle>
           <DialogDescription>
-            There has been no activity for 25 minutes.
-            You will be signed out automatically in {formatRemaining(remainingSeconds)}.
+            There has been no activity for {idleMinutes - 5} minutes. You will
+            be signed out automatically in {formatRemaining(remainingSeconds)}.
           </DialogDescription>
         </DialogHeader>
 

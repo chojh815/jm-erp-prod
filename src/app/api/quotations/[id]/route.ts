@@ -59,9 +59,11 @@ export async function PUT(
     const s = await readQuote(params.id, body.version_id, body.source);
     if (s.document.requires_review && !body.acknowledge_review)
       throw new QuoteError("기존 가격 출처를 확인해 주세요.", 409);
-    const d = await prepareQuote(body.document, s.document);
-    if (s.version.previous_version_id) {
-      const previous = await readQuote(params.id, s.version.previous_version_id);
+    const [d, previous] = await Promise.all([
+      prepareQuote(body.document, s.document),
+      s.version.previous_version_id ? readQuote(params.id, s.version.previous_version_id) : null,
+    ]);
+    if (previous) {
       for (const line of d.lines) {
         const like = previous.document.lines.filter((old) =>
           old.style_no.trim().toUpperCase() === line.style_no.trim().toUpperCase() &&
@@ -91,16 +93,15 @@ export async function PUT(
     d.requires_review = false;
     d.source_note = s.document.source_note;
     await resolveBuyer(d);
-    return quoteJson(
-      await writeQuote(
+    const saved = await writeQuote(
         "save",
         actor,
         params.id,
         body.version_id,
         body.revision,
         d,
-      ),
-    );
+      );
+    return quoteJson({ ...saved, document: d });
   } catch (e) {
     return quoteFailure(e);
   }

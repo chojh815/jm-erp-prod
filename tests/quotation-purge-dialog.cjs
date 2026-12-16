@@ -1,3 +1,4 @@
+process.env.NEXT_PUBLIC_QUOTATION_TEST_MODE="true";
 // Optional component interaction test: use the bundled test-only renderer path.
 const { test } = require("node:test"),
   assert = require("node:assert/strict"),

@@ -938,3 +938,39 @@ test("a line photo upload appears in PDF and is embedded in Excel", async () => 
   assert.match(html, /files\?version_id=/);
   assert.match(html, /alt="C1"/);
 });
+
+test("7 styles x 8 pack options preserve costs internally and do not leak them",async()=>{
+  fixture();
+  const packs={};
+  new Function("exports",ts.transpileModule(fs.readFileSync("src/lib/quotePacks.ts","utf8"),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+  }).outputText)(packs);
+  const d=document();
+  const template={...d.lines[0],remarks:"carry",costing_id:C,image_url:"private",mold_rmb:999,
+    tiers:packs.newTiers(packs.braidOptions)};
+  template.tiers[4].accessory_cost=0.4;
+  template.tiers[4].packaging_cost=0.2;
+  template.tiers[4].cost_override=15;
+  template.tiers[4].offer_price=25;
+  const copy=packs.copyLine(template);
+  assert.equal(copy.remarks,"carry");
+  assert.equal(copy.tiers[4].accessory_cost,.4);
+  assert.equal(copy.tiers[4].offer_price,null);
+  assert.equal(copy.tiers[4].cost_override,undefined);
+  assert.equal(copy.costing_id,null);
+  assert.equal(copy.image_url,undefined);
+  assert.equal(copy.mold_rmb,undefined);
+  assert.equal(copy.style_no,"");
+  assert.throws(()=>packs.pasteLines("A\t0.1\t0.2",template));
+  const rows=Array.from({length:7},(_,i)=>["JH"+i,1.1,.5,.64,.78,.92,.59,.73,.87,1.01].join("\t"));
+  d.lines=packs.pasteLines(rows.join("\r\n"),template);
+  assert.throws(()=>packs.pasteLines(rows.join("\n").replace(".59","bad"),template));
+  d.lines[0].mold_rmb=721.55;
+  const v=await server.prepareQuote(d);
+  assert.equal(new Set(v.lines.flatMap(l=>l.tiers.map(t=>t.id))).size,56);
+  assert.equal(v.lines[6].tiers[7].offer_price,1.01);
+  assert.equal(v.lines[0].mold_rmb,721.55);
+  assert.equal(v.lines[0].tiers[4].accessory_cost,.4);
+  const out=rules.commercialQuote(v,"TEST",1,"DRAFT");
+  assert.doesNotMatch(JSON.stringify(out),/mold_rmb|721.55|accessory_cost|packaging_cost/);
+});

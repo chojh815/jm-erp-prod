@@ -36,6 +36,7 @@ export function adjustCosting(cost: QuoteCost, adjustments: Record<string, numbe
 export type PackPrice = {
   pcs_per_pkg?: number;
   pack_contents?: string;
+  accessory_cost?: number | null;
   packaging_cost?: number | null;
   cost_override?: number | null;
 };
@@ -78,7 +79,10 @@ export function packCost(cost: QuoteCost | undefined, pack?: PackPrice): number 
   if (extra && cost.packaging !== "excluded") return null;
   const [a, b] = ratio([cost.unit, pack.pcs_per_pkg], [1]);
   const [c, d] = decimal(extra);
-  return Number(a * d + c * b) / Number(b * d);
+  const accessories = pack.accessory_cost ?? 0;
+  if (!Number.isFinite(accessories) || accessories < 0) return null;
+  const [e, f] = decimal(accessories);
+  return Number((a * d + c * b) * f + e * b * d) / Number(b * d * f);
 }
 type ComparableLine = {
   id: string; unit: string; qty: number; offer_price: number | null; cost?: QuoteCost;

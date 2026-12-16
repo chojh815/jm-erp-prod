@@ -244,6 +244,9 @@ insert into quotation_headers(id,quotation_no,status,buyer_name,subject) values(
   await db.exec("create table red_quotations(id int primary key); insert into red_quotations values (1);");
   await db.exec(unifiedSql);
   await db.exec(unifiedSql);
+  const packSql = fs.readFileSync(path.join(__dirname, "../supabase/migrations/20261216000200_quote_accessory_cost.sql"), "utf8");
+  await db.exec(packSql);
+  await db.exec(packSql);
   for (const [unit, offer, target, warning] of [
     [11.70, 2.85, 2.70, null], [10.692, 2.31, 2.47, "yellow"],
     [10.022, 2.05, 2.32, "red"], [4.53, 1.04, 1.05, "yellow"],
@@ -264,6 +267,8 @@ insert into quotation_headers(id,quotation_no,status,buyer_name,subject) values(
     items: [{ id: "material", name: "Base", qty: 1, unit: 4.33 }, { id: "card", name: "Card", qty: 1, unit: 0.30 }],
     adjustments: { card: 0.20 } };
   original.lines[0].tiers = [{ qty: 1000, pcs_per_pkg: 1, offer_price: 1.04 }];
+  original.lines[0].mold_rmb=320;
+  original.lines[0].tiers.push({qty:1000, pcs_per_pkg:2,pack_contents:"w/ 4 basic", packaging_cost:0.2, accessory_cost:0.4,offer_price:2.10});
   original.pricing = { fx: 6.5, target: 1.5, floor: 1.35 };
   original.evidence = [1];
   const fresh = await call("create", null, null, null, original);
@@ -289,6 +294,10 @@ insert into quotation_headers(id,quotation_no,status,buyer_name,subject) values(
   assert.equal((await row("select offer_price,unit from quotation_offer_prices where quotation_id=$1", [fresh.quotation_id])).unit, "pkg");
   const next = await current("revise", fresh.version_id, 1, null, "Buyer requested another pack");
   const copied = (await row("select document from quotation_versions where id=$1", [next.version_id])).document;
+  assert.equal(saved.lines[0].tiers[1].metrics.target, 2.23);
+  assert.equal(saved.lines[0].tiers[1].metrics.warning,"yellow");
+  assert.equal(copied.lines[0].mold_rmb,320);
+  assert.equal(copied.lines[0].tiers[1].accessory_cost,0.4);
   assert.equal(copied.dispatch, undefined);
   assert.equal(copied.lines[0].tiers[0].offer_price, 1.04);
   assert.deepEqual(copied.lines[0].cost, original.lines[0].cost);

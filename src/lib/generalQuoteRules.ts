@@ -19,6 +19,7 @@ export type QuoteTier = PackPrice & {
   metrics?: ReturnType<typeof import("@/lib/quotePricing").quotePrice>;
 };
 export type QuoteLine = {
+  mold_rmb?: number | null;
   id: string;
   style_no: string;
   description: string;
@@ -168,6 +169,7 @@ export function normalizeQuote(value: any): QuoteDocument {
         remarks: text(t.remarks, 1000),
         ...(pcs != null ? {
           pcs_per_pkg: pcs, pack_contents: contents,
+          accessory_cost: numeric(t.accessory_cost, "팩당 추가 부자재 원가"),
           packaging_cost: numeric(t.packaging_cost, "팩당 포장비"),
           cost_override: numeric(t.cost_override, "팩 보정 원가"),
         } : {}),
@@ -189,6 +191,7 @@ export function normalizeQuote(value: any): QuoteDocument {
       style_no: style,
       buyer_item_no: text(l.buyer_item_no, 150),
       spec: text(l.spec, 2000),
+      mold_rmb: numeric(l.mold_rmb, "금형비 RMB"),
       discount_reason: text(l.discount_reason, 1000),
       description: text(l.description, 2000),
       qty,

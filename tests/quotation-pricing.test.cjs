@@ -43,3 +43,10 @@ test("exact thresholds, custom settings and pack cost", () => {
   assert.equal(packCost(cost(0.63), { pcs_per_pkg: 3, packaging_cost: 0.982 }), 2.872);
   assert.equal(packCost({ ...cost(0.63), packaging: "included" }, { pcs_per_pkg: 3, packaging_cost: 0.982 }), null);
 });
+
+test("per pack accessories do not multiply by pcs or duplicate packaging",()=>{
+ const t={pcs_per_pkg:3,packaging_cost:.2,accessory_cost:.4};
+ assert.equal(packCost(cost(1.1),t),3.9);
+ assert.equal(packCost(cost(1.1),{...t,cost_override:4}),4);
+ assert.equal(packCost({...cost(1.1),packaging:"included"},{...t,packaging_cost:0}),3.7);
+});
