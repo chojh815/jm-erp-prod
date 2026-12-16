@@ -35,10 +35,14 @@ grant select on public.quotation_cost_evidence to service_role;
 -- the existing line attachment and test-purge paths.
 insert into storage.buckets(id,name,public,file_size_limit)
 values ('quotation-cost-evidence','quotation-cost-evidence',false,52428800)
-on conflict(id) do update set public=false,file_size_limit=52428800;
-drop policy if exists quotation_evidence_private on storage.objects;
+on conflict(id) do nothing;
+do $policy$
+begin
+if not exists (select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname='quotation_evidence_private') then
 create policy quotation_evidence_private on storage.objects as restrictive for all
 to anon,authenticated using(bucket_id<>'quotation-cost-evidence') with check(bucket_id<>'quotation-cost-evidence');
+end if;
+end $policy$;
 
 create or replace function public.quotation_evidence_write(
   p_quote uuid,p_actor uuid,p_file jsonb,p_hide integer default null
@@ -225,8 +229,9 @@ begin
     'red_quotation_cost_inputs','red_quotation_packaging_costs','red_quotation_packaging_costs_v2',
     'red_quotation_images','red_quotation_number_reservations','red_quotation_file_cleanup_jobs'
   ] loop
-    if to_regclass('public.'||relation) is not null then
-      execute format('drop trigger if exists retired_red_quotation_read_only on public.%I',relation);
+    if to_regclass('public.'||relation) is not null and not exists (
+      select 1 from pg_trigger where tgrelid=to_regclass('public.'||relation) and tgname='retired_red_quotation_read_only'
+    ) then
       execute format('create trigger retired_red_quotation_read_only before insert or update or delete on public.%I for each row execute function public.prevent_retired_red_quotation_write()',relation);
     end if;
   end loop;
