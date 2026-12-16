@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
@@ -613,17 +614,17 @@ export default function ProformaListPage() {
                               >
                                 PO (Samples)
                               </Button>
-                              <Button size="sm" onClick={() => openPDF(it.id)}>
+                              <MenuExport><Button size="sm" onClick={() => openPDF(it.id)}>
                                 PDF
-                              </Button>
-                              <Button
+                              </Button></MenuExport>
+                              <MenuExport><Button
                                 size="sm"
                                 variant="outline"
                                 onClick={() => exportExcel(it)}
                                 disabled={exportingId === it.id}
                               >
                                 {exportingId === it.id ? "Making..." : "Excel"}
-                              </Button>
+                              </Button></MenuExport>
                               {canRetire && (
                                 <Button size="sm" variant="outline" className="text-red-700" onClick={() => beginRetirement(it)}>
                                   Delete / Void

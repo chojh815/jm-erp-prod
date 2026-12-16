@@ -1,5 +1,6 @@
 "use client";
 
+import { usePermissions } from "@/components/auth/PermissionsProvider";
 import React from "react";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
@@ -51,6 +52,8 @@ function toAppShellRole(r: RoleOption): AppRole {
 }
 
 export default function UsersPage() {
+  const { role: actorRole } = usePermissions();
+  const readOnly = actorRole !== "admin";
   const router = useRouter();
   const supabase = React.useMemo(() => createSupabaseBrowserClient(), []);
 
@@ -340,7 +343,7 @@ export default function UsersPage() {
     >
       <div className="p-4 space-y-6">
         {/* 상단: 신규 유저 생성 */}
-        <Card className="rounded-2xl shadow-sm">
+        {readOnly ? <p className="text-sm text-slate-500">사용자 추가와 변경은 관리자만 가능합니다.</p> : <Card className="rounded-2xl shadow-sm">
           <CardHeader>
             <CardTitle className="text-lg font-semibold">
               Users (Admin-managed)
@@ -420,7 +423,7 @@ export default function UsersPage() {
               </div>
             </div>
           </CardContent>
-        </Card>
+        </Card>}
 
         {/* 하단: 유저 리스트 */}
         <Card className="rounded-2xl shadow-sm">
@@ -447,7 +450,7 @@ export default function UsersPage() {
 
                     <div>
                       <Label className="text-[11px] text-slate-500">Name</Label>
-                      <Input
+                      <Input disabled={readOnly}
                         className="h-8 text-xs"
                         value={u.name ?? ""}
                         onChange={(e) =>
@@ -458,7 +461,7 @@ export default function UsersPage() {
 
                     <div>
                       <Label className="text-[11px] text-slate-500">Role</Label>
-                      <Select
+                      <Select disabled={readOnly}
                         value={u.role}
                         onValueChange={(v) =>
                           updateLocalUser(u.id, "role", normalizeRole(v))
@@ -477,7 +480,7 @@ export default function UsersPage() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <Switch
+                      <Switch disabled={readOnly}
                         id={`active-${u.id}`}
                         checked={u.is_active}
                         onCheckedChange={(v) =>
@@ -499,7 +502,7 @@ export default function UsersPage() {
                       size="sm"
                       className="h-8 px-3 bg-black text-white hover:bg-slate-800 text-xs"
                       onClick={() => handleSaveRow(u)}
-                      disabled={savingId === u.id}
+                      disabled={readOnly || savingId === u.id}
                     >
                       {savingId === u.id ? "Saving..." : "Save"}
                     </Button>
@@ -509,7 +512,7 @@ export default function UsersPage() {
                       variant="outline"
                       className="h-8 px-3 text-xs"
                       onClick={() => handleResetPassword(u)}
-                      disabled={resettingId === u.id}
+                      disabled={readOnly || resettingId === u.id}
                     >
                       {resettingId === u.id ? "Resetting..." : "Reset PW"}
                     </Button>
@@ -519,7 +522,7 @@ export default function UsersPage() {
                       variant="destructive"
                       className="h-8 px-3 text-xs"
                       onClick={() => handleDeleteUser(u)}
-                      disabled={deletingId === u.id}
+                      disabled={readOnly || deletingId === u.id}
                     >
                       {deletingId === u.id ? "Deleting..." : "Delete"}
                     </Button>

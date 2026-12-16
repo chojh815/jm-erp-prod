@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import { plannedFxLabel, plannedFxRate } from "@/lib/plannedFx";
 import { calculateWorkSheetCosts, costNumber, costToUsd, extractQtyFromNote, extractUnitCostFromNote, marginForUnit, storedWorkSheetCosts, type WorkSheetCostLine } from "@/lib/workSheetCosts";
@@ -1314,13 +1315,13 @@ export default function WorkSheetDetailPage() {
                 </div>
 
                 <div className="shrink-0">
-                <Button
+                <MenuExport><Button
                   variant="outline"
                   onClick={() => openPdf("vendor")}
                   disabled={!header}
                 >
                   PDF Vendor
-                </Button>
+                </Button></MenuExport>
                 </div>
               </div>
 
@@ -1328,13 +1329,13 @@ export default function WorkSheetDetailPage() {
 
               <div className="flex w-max items-center gap-2">
                 <div className="shrink-0">
-                <Button
+                <MenuExport><Button
                   variant="outline"
                   onClick={() => openPdf("internal")}
                   disabled={!header}
                 >
                   PDF Internal
-                </Button>
+                </Button></MenuExport>
                 </div>
 
                 <div className="shrink-0">

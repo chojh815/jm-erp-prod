@@ -1,11 +1,12 @@
 // src/components/layout/AppSidebar.tsx
 "use client";
+import {usePermissions} from "@/components/auth/PermissionsProvider";
+import {sidebarSections} from "@/config/menuAccess";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
-  MENU_SECTIONS,
   type MenuSection,
   type MenuItem,
   type AppRole,
@@ -26,41 +27,9 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/");
 }
 
-/** ✅ 로딩 중 메뉴를 전부 보여줄지 */
-const SHOW_ALL_WHEN_LOADING = true;
-
-type PermissionApiResp = {
-  success?: boolean;
-  role?: string;
-  permissions?: string[];
-  perms?: string[];
-  data?: {
-    role?: string;
-    permissions?: string[];
-    perms?: string[];
-  };
-};
-
-function normalizePerms(json: PermissionApiResp | any): string[] {
-  const p =
-    json?.permissions ??
-    json?.perms ??
-    json?.data?.permissions ??
-    json?.data?.perms ??
-    [];
-  return Array.isArray(p) ? p.map(String).filter(Boolean) : [];
-}
-
-function normalizeRole(json: PermissionApiResp | any): string {
-  const r = (json?.role ?? json?.data?.role ?? "viewer")
-    .toString()
-    .toLowerCase();
-  return r || "viewer";
-}
-
 function canShowItem(item: MenuItem, permSet: Set<string>, loading: boolean) {
   if (!item.perm) return true;
-  if (loading) return SHOW_ALL_WHEN_LOADING;
+  if (loading) return false;
 
   if (Array.isArray(item.perm)) {
     return item.perm.some((p) => permSet.has(String(p)));
@@ -351,9 +320,8 @@ function SidebarInner({
 export default function AppSidebar({ role: roleProp, currentRole }: AppSidebarProps) {
   const pathname = usePathname();
 
-  const [loading, setLoading] = useState(true);
-  const [roleApi, setRoleApi] = useState<string>("viewer");
-  const [permissions, setPermissions] = useState<string[]>([]);
+  const {role,permissions,loading}=usePermissions();
+  const roleApi=role??"viewer";
 
   // 모바일 오버레이
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -372,50 +340,12 @@ export default function AppSidebar({ role: roleProp, currentRole }: AppSidebarPr
     } catch {}
   }, [collapsed]);
 
-  useEffect(() => {
-    let mounted = true;
-
-    (async () => {
-      try {
-        const res = await fetch("/api/me/permissions", {
-          method: "GET",
-          credentials: "include",
-          cache: "no-store",
-        });
-
-        if (!res.ok) {
-          if (!mounted) return;
-          setRoleApi("viewer");
-          setPermissions([]);
-          setLoading(false);
-          return;
-        }
-
-        const json: PermissionApiResp = await res.json();
-        if (!mounted) return;
-
-        setRoleApi(normalizeRole(json));
-        setPermissions(normalizePerms(json));
-        setLoading(false);
-      } catch {
-        if (!mounted) return;
-        setRoleApi("viewer");
-        setPermissions([]);
-        setLoading(false);
-      }
-    })();
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
   // ✅ 표시용 role: props가 오면 그걸 우선, 없으면 API role
   const displayRole = (currentRole ?? roleProp)?.toString() || roleApi;
 
   const permSet = useMemo(() => new Set(permissions), [permissions]);
   const sections = useMemo(
-    () => filterSections(MENU_SECTIONS, permSet, loading),
+    () => filterSections(sidebarSections, permSet, loading),
     [permSet, loading]
   );
 

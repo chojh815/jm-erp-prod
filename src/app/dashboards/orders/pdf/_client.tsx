@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React, { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
@@ -184,9 +185,9 @@ export default function OrdersDashboardPdfClient({
       `}</style>
 
       <div className="pdf-actions">
-        <Button variant="outline" onClick={() => window.print()} disabled={isValidating}>
+        <MenuExport><Button variant="outline" onClick={() => window.print()} disabled={isValidating}>
           Print / Save PDF
-        </Button>
+        </Button></MenuExport>
       </div>
 
       <div className="pdf-header">

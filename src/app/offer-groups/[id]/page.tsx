@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter, useParams } from "next/navigation";
@@ -284,7 +285,7 @@ export default function OfferGroupDetailPage() {
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => router.push("/offer-groups")}>Back</Button>
-            <Button variant="outline" onClick={exportXlsx}>Export XLSX</Button>
+            <MenuExport><Button variant="outline" onClick={exportXlsx}>Export XLSX</Button></MenuExport>
             <Button onClick={saveHeader} disabled={loading}>Save Header</Button>
           </div>
         </div>

@@ -55,7 +55,7 @@ export default function BankBalanceMonthlyPage() {
 
   const loadBanks = React.useCallback(async () => {
     try {
-      const res = await fetch("/api/bank-accounts/list?active_only=1", { cache: "no-store" });
+      const res = await fetch("/api/bank-accounts/options", { cache: "no-store" });
       const j = await res.json();
       if (!j?.success) throw new Error(j?.error || "Failed to load bank accounts");
       setBanks(j.rows || []);

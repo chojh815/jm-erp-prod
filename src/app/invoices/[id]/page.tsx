@@ -1,5 +1,7 @@
 // src/app/invoices/[id]/page.tsx
 "use client";
+import {usePermissions} from "@/components/auth/PermissionsProvider";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -323,6 +325,9 @@ function InfoBox({ label, value }: { label: string; value: string | number | nul
 
 
 export default function InvoiceDetailPage() {
+  const {has} = usePermissions();
+  const canViewReceipts = has("menu.receipts.view");
+  const canCreateReceipt = has("menu.receipts.create");
   const router = useRouter();
   const searchParams = useSearchParams();
   const params = useParams<{ id: string }>();
@@ -379,7 +384,7 @@ export default function InvoiceDetailPage() {
   };
 
   const loadReceipts = React.useCallback(async () => {
-    if (!invoiceId) return;
+    if (!invoiceId || !canViewReceipts) return;
     setReceiptsLoading(true);
     try {
       const res = await fetch(
@@ -403,14 +408,12 @@ export default function InvoiceDetailPage() {
     } finally {
       setReceiptsLoading(false);
     }
-  }, [invoiceId]);
+  }, [invoiceId, canViewReceipts]);
 
-  React.useEffect(() => {
-    loadReceipts();
-  }, [loadReceipts]);
+
 
   const loadReceiptTrace = React.useCallback(async () => {
-    if (!invoiceId) return;
+    if (!invoiceId || !canViewReceipts) return;
     setTraceLoading(true);
     try {
       const res = await fetch(
@@ -439,7 +442,7 @@ export default function InvoiceDetailPage() {
     } finally {
       setTraceLoading(false);
     }
-  }, [invoiceId]);
+  }, [invoiceId, canViewReceipts]);
 
   React.useEffect(() => {
     loadReceipts();
@@ -1552,12 +1555,12 @@ ${shipperAddress}` : `${shipperName}`,
           >
             {refreshing ? "Refreshing..." : "Refresh"}
           </Button>
-          <Button onClick={handlePdf} disabled={exporting || saving}>
+          <MenuExport><Button onClick={handlePdf} disabled={exporting || saving}>
             {exporting ? "PDF..." : "PDF / Print"}
-          </Button>
-          <Button variant="outline" onClick={handleExcel} disabled={exporting || saving}>
+          </Button></MenuExport>
+          <MenuExport><Button variant="outline" onClick={handleExcel} disabled={exporting || saving}>
             {exporting ? "Excel..." : "Excel"}
-          </Button>
+          </Button></MenuExport>
           <Button onClick={handleSave} disabled={saving || loading}>
             {saving ? "Saving..." : "Save"}
           </Button>
@@ -1968,7 +1971,7 @@ ${shipperAddress}` : `${shipperName}`,
           </CardContent>
         </Card>
 
-        <Card>
+        {canViewReceipts && <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle>Receipts</CardTitle>
             <div className="flex items-center gap-2">
@@ -2010,7 +2013,7 @@ ${shipperAddress}` : `${shipperName}`,
           </CardHeader>
 
           <CardContent className="grid gap-4">
-            <div className="rounded-md border p-3">
+            {canCreateReceipt && <div className="rounded-md border p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="font-semibold">Add Receipt</div>
                 <Button
@@ -2078,7 +2081,7 @@ ${shipperAddress}` : `${shipperName}`,
                   />
                 </div>
               </div>
-            </div>
+            </div>}
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div className="rounded-md border p-3">
@@ -2282,12 +2285,14 @@ ${shipperAddress}` : `${shipperName}`,
                               <div className="flex justify-end gap-2">
                                 <Button
                                   variant="outline"
+                                  disabled={!has("menu.receipts.edit")}
                                   onClick={() => startEditReceipt(r)}
                                 >
                                   Edit
                                 </Button>
                                 <Button
                                   variant="destructive"
+                                  disabled={!has("menu.receipts.delete")}
                                   onClick={() => handleDeleteReceipt(r.id)}
                                 >
                                   Delete
@@ -2307,10 +2312,10 @@ ${shipperAddress}` : `${shipperName}`,
               * Receipt는 Invoice에만 연결됩니다. Method 추천: WIRE / CHECK / CASH / OTHER (직접 입력)
             </div>
           </CardContent>
-        </Card>
+        </Card>}
       </div>
 
-      {selectedReceipt ? (
+      {canViewReceipts && selectedReceipt ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-4xl rounded-2xl bg-background shadow-2xl border">
             <div className="flex items-center justify-between border-b px-5 py-4">
@@ -2401,7 +2406,7 @@ ${shipperAddress}` : `${shipperName}`,
       ) : null}
 
 
-      {selectedReceipt ? (
+      {canViewReceipts && selectedReceipt ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-4xl rounded-2xl bg-background shadow-2xl border">
             <div className="flex items-center justify-between border-b px-5 py-4">

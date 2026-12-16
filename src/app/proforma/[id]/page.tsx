@@ -1,5 +1,6 @@
 
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import { useEffect, useMemo, useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
@@ -275,7 +276,7 @@ export default function PIViewPage({ params }: any) {
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold">Proforma Invoice: {header.invoice_no}</h1>
-        <Button onClick={() => void handleDownloadPdf()}>Download PDF</Button>
+        <MenuExport><Button onClick={() => void handleDownloadPdf()}>Download PDF</Button></MenuExport>
       </div>
 
       <div className="border p-4 rounded-md bg-gray-50 space-y-1">

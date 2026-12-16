@@ -1,5 +1,6 @@
 // src/app/dashboards/performance/page.tsx
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React from "react";
 import useSWR from "swr";
@@ -939,12 +940,12 @@ export default function PerformanceDashboardPage() {
                   <Button onClick={() => mutate()} disabled={isLoading}>
                     Apply
                   </Button>
-                  <Button variant="outline" onClick={exportExcel} disabled={isLoading}>
+                  <MenuExport><Button variant="outline" onClick={exportExcel} disabled={isLoading}>
                     Export Excel
-                  </Button>
-                  <Button variant="outline" onClick={exportPdf} disabled={isLoading}>
+                  </Button></MenuExport>
+                  <MenuExport><Button variant="outline" onClick={exportPdf} disabled={isLoading}>
                     Export PDF
-                  </Button>
+                  </Button></MenuExport>
 
                   {viewMode === "BY_ENTITY" ? (
                     <div className="ml-auto flex items-center gap-2">

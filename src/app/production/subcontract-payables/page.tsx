@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import AppShell from "@/components/layout/AppShell";
@@ -379,9 +380,9 @@ export default function SubcontractPayablesPage() {
 
   const loadLookups = React.useCallback(async () => {
     const [wsRes, vendorRes, cashRes] = await Promise.all([
-      fetch("/api/work-sheets/list?all=1&include_empty=1", { cache: "no-store" }),
+      fetch("/api/work-sheets/list?all=1&options=subcontract&include_empty=1", { cache: "no-store" }),
       fetch("/api/work-sheets/vendors", { cache: "no-store" }),
-      fetch("/api/finance/cash-accounts?active_only=true", { cache: "no-store" }),
+      fetch("/api/finance/cash-options", { cache: "no-store" }),
     ]);
     const wsJson = await wsRes.json();
     const vendorJson = await vendorRes.json();
@@ -1208,8 +1209,8 @@ export default function SubcontractPayablesPage() {
             <Input type="date" className="h-8 w-[210px] text-xs" value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
             <Input type="date" className="h-8 w-[210px] text-xs" value={filterTo} onChange={(e) => setFilterTo(e.target.value)} />
             <Input className="h-8 min-w-[220px] flex-1 text-xs" value={filterQ} onChange={(e) => setFilterQ(e.target.value)} placeholder="PO / WS / Vendor" />
-            <Button onClick={exportExcel} className={`${outlineBtnCls} w-[92px]`} disabled={rows.length === 0}>Excel</Button>
-            <Button onClick={exportPdf} className={`${outlineBtnCls} w-[92px]`} disabled={rows.length === 0}>PDF</Button>
+            <MenuExport><Button onClick={exportExcel} className={`${outlineBtnCls} w-[92px]`} disabled={rows.length === 0}>Excel</Button></MenuExport>
+            <MenuExport><Button onClick={exportPdf} className={`${outlineBtnCls} w-[92px]`} disabled={rows.length === 0}>PDF</Button></MenuExport>
             <Button onClick={loadRows} className={`${btnCls} w-[110px]`} disabled={loading}>{loading ? "Loading..." : "Refresh"}</Button>
           </div>
           <div className="mt-2 flex flex-wrap gap-2">

@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -508,12 +509,12 @@ export default function ArAgingDashboardPage() {
 
   const headerRight = (
     <div className="flex items-center gap-2">
-      <Button variant="secondary" onClick={handleExportExcel} disabled={loading || !data}>
+      <MenuExport><Button variant="secondary" onClick={handleExportExcel} disabled={loading || !data}>
         Export Excel
-      </Button>
-      <Button variant="secondary" onClick={handleExportPdf} disabled={loading || !data}>
+      </Button></MenuExport>
+      <MenuExport><Button variant="secondary" onClick={handleExportPdf} disabled={loading || !data}>
         Export PDF
-      </Button>
+      </Button></MenuExport>
       <Button
         variant="secondary"
         onClick={() => {

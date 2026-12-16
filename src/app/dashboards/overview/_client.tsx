@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
@@ -851,13 +852,13 @@ export default function OrdersDashboardClient() {
               <Button onClick={handleCSV} variant="outline" data-pdf-hide>
                 CSV
               </Button>
-              <Button onClick={handleExcel} variant="outline" data-pdf-hide>
+              <MenuExport><Button onClick={handleExcel} variant="outline" data-pdf-hide>
                 Excel
-              </Button>
+              </Button></MenuExport>
 
-              <Button onClick={handlePDF} variant="secondary" data-pdf-hide>
+              <MenuExport><Button onClick={handlePDF} variant="secondary" data-pdf-hide>
                 PDF
-              </Button>
+              </Button></MenuExport>
             </div>
           </div>
         </CardContent>

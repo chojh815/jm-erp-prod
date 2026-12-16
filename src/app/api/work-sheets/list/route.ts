@@ -358,6 +358,14 @@ export async function GET(req: Request) {
 
     const finalRows = out.map(({ _score, ...r }: any) => r);
 
+    const mode=searchParams.get("options");
+    if(mode==="inhouse"||mode==="subcontract"){
+      const rows=finalRows.filter((r:any)=>mode==="inhouse"?r.production_mode==="IN_HOUSE":r.production_mode!=="IN_HOUSE").map((r:any)=>({
+        id:r.id,po_no:r.po_no,ws_no:r.ws_no,buyer_style:r.buyer_style,jm_style:r.jm_style,production_mode:r.production_mode,
+        ...(mode==="subcontract"?{buyer_name:r.buyer_name,qty:r.qty,vendor_id:r.vendor_id,lp_currency:r.lp_currency,lp_unit:r.lp_unit}:{})
+      }));
+      return ok({rows,total:rows.length});
+    }
     const debug = debugOn
       ? {
           has_service_role: hasServiceRoleEnv(),

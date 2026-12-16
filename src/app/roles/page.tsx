@@ -2,7 +2,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { MENU_SECTIONS } from "@/config/menuConfig";
+import { usePermissions } from "@/components/auth/PermissionsProvider";
+import { groups, titles } from "@/config/menuAccess";
 
 type AppRole = "admin" | "manager" | "staff" | "viewer";
 
@@ -10,23 +11,21 @@ function cx(...xs: Array<string | false | null | undefined>) {
   return xs.filter(Boolean).join(" ");
 }
 
-function uniqSorted(xs: string[]) {
-  return Array.from(new Set(xs)).sort((a, b) => a.localeCompare(b));
-}
-
-function collectAllPermsFromMenu(): string[] {
-  const perms: string[] = [];
-  for (const sec of MENU_SECTIONS) {
-    for (const it of sec.items) {
-      const p: any = (it as any).perm;
-      if (!p) continue;
-      if (Array.isArray(p)) perms.push(...p.map(String));
-      else perms.push(String(p));
-    }
-  }
-  return uniqSorted(perms.filter(Boolean));
-}
-
+const labels = new Map(
+  groups.flatMap((g) =>
+    g.items
+      .filter((m) => m.id !== "admin")
+      .flatMap((m) =>
+        m.fields.map(
+          (f) =>
+            [
+              f.code,
+              g.label + " / " + m.label + " · " + titles[f.action],
+            ] as const,
+        ),
+      ),
+  ),
+);
 async function apiGetRole(role: AppRole) {
   const res = await fetch(`/api/admin/roles/permissions?role=${role}`, {
     method: "GET",
@@ -40,54 +39,67 @@ async function apiGetRole(role: AppRole) {
   return (json.permissions ?? []) as string[];
 }
 
-async function apiSaveRole(role: AppRole, permissions: string[]) {
+async function apiSaveRole(role: AppRole, changes: Record<string, boolean>) {
   const res = await fetch(`/api/admin/roles/permissions`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ role, permissions }),
+    body: JSON.stringify({ role, changes }),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json?.success) {
     throw new Error(json?.error ?? "Failed to save role permissions");
   }
-  return (json.permissions ?? permissions) as string[];
+  return (json.permissions ?? []) as string[];
 }
 
 export default function RolesPage() {
+  const { role: actorRole } = usePermissions();
   const roles: AppRole[] = ["admin", "manager", "staff", "viewer"];
 
-  const allPerms = useMemo(() => collectAllPermsFromMenu(), []);
+  const allPerms = useMemo(() => Array.from(labels.keys()), []);
   const [selectedRole, setSelectedRole] = useState<AppRole>("manager");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const [search, setSearch] = useState("");
+  const [initial, setInitial] = useState<Set<string> | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
 
   const visiblePerms = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return allPerms;
-    return allPerms.filter((p) => p.toLowerCase().includes(q));
+    return allPerms.filter((p) =>
+      (p + " " + labels.get(p)).toLowerCase().includes(q),
+    );
   }, [allPerms, search]);
 
-  const selectedCount = checked.size;
+  const selectedCount = allPerms.filter((k) => checked.has(k)).length;
+  const readOnly =
+    actorRole !== "admin" ||
+    selectedRole === "admin" ||
+    saving ||
+    loading ||
+    !initial;
 
   // role 변경시 불러오기
   useEffect(() => {
     let mounted = true;
     setLoading(true);
+    setInitial(null);
 
     apiGetRole(selectedRole)
       .then((perms) => {
         if (!mounted) return;
+        setInitial(new Set(perms));
         setChecked(new Set(perms));
         setLoading(false);
       })
       .catch(() => {
         if (!mounted) return;
-        setChecked(new Set()); // 없으면 빈 값
+        setChecked(new Set());
+        alert("역할 권한을 읽지 못했습니다.");
         setLoading(false);
       });
 
@@ -114,15 +126,33 @@ export default function RolesPage() {
   }
 
   function clearAll() {
-    setChecked(new Set());
+    setChecked((prev) => {
+      const next = new Set(prev);
+      for (const p of visiblePerms) next.delete(p);
+      return next;
+    });
   }
 
   async function onSave() {
-    if (!window.confirm("Do you want to save role permissions? Existing role permissions will be overwritten.")) return;
+    if (readOnly || !initial) return;
+    const changes = Object.fromEntries(
+      allPerms
+        .filter((p) => initial.has(p) !== checked.has(p))
+        .map((k) => [k, checked.has(k)]),
+    );
+    if (
+      !Object.keys(changes).length ||
+      !confirm(
+        selectedRole +
+          " 역할의 변경 항목만 저장할까요? 개인 설정은 유지됩니다.",
+      )
+    )
+      return;
     try {
       setSaving(true);
-      const perms = Array.from(checked);
-      const saved = await apiSaveRole(selectedRole, perms);
+
+      const saved = await apiSaveRole(selectedRole, changes);
+      setInitial(new Set(saved));
       setChecked(new Set(saved));
       alert("Saved!");
     } catch (e: any) {
@@ -136,7 +166,11 @@ export default function RolesPage() {
     <div className="p-6">
       <div className="mb-2">
         <div className="text-2xl font-semibold">Roles & Permissions</div>
-        <div className="text-sm text-slate-500">Manage access levels and permissions.</div>
+        <div className="text-sm text-slate-500">
+          역할 기본값을 관리합니다. 사용자별 설정이 우선하며 조회가 꺼진 메뉴의
+          작업은 차단됩니다.{" "}
+          {actorRole !== "admin" && "역할 변경은 관리자만 가능합니다."}
+        </div>
       </div>
 
       <div className="mt-6 grid grid-cols-12 gap-6">
@@ -152,12 +186,13 @@ export default function RolesPage() {
                   <button
                     key={r}
                     type="button"
+                    disabled={saving}
                     onClick={() => setSelectedRole(r)}
                     className={cx(
                       "w-full text-left rounded-lg px-3 py-2 text-sm border",
                       active
                         ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-white text-slate-800 hover:bg-slate-50"
+                        : "bg-white text-slate-800 hover:bg-slate-50",
                     )}
                   >
                     {r}
@@ -174,10 +209,12 @@ export default function RolesPage() {
             <button
               type="button"
               onClick={onSave}
-              disabled={saving}
+              disabled={readOnly}
               className={cx(
                 "mt-4 w-full rounded-lg px-3 py-2 text-sm font-semibold",
-                saving ? "bg-slate-300 text-slate-600" : "bg-slate-900 text-white hover:bg-slate-800"
+                saving
+                  ? "bg-slate-300 text-slate-600"
+                  : "bg-slate-900 text-white hover:bg-slate-800",
               )}
             >
               {saving ? "Saving..." : "Save"}
@@ -191,7 +228,12 @@ export default function RolesPage() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-semibold">Permissions</div>
-                <div className="text-sm text-slate-500">Role: <span className="font-semibold text-slate-700">{selectedRole}</span></div>
+                <div className="text-sm text-slate-500">
+                  Role:{" "}
+                  <span className="font-semibold text-slate-700">
+                    {selectedRole}
+                  </span>
+                </div>
               </div>
 
               <div className="flex items-center gap-2">
@@ -203,6 +245,7 @@ export default function RolesPage() {
                 />
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={selectAllVisible}
                   className="h-9 rounded-md border px-3 text-sm hover:bg-slate-50"
                 >
@@ -210,10 +253,11 @@ export default function RolesPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={clearAll}
                   className="h-9 rounded-md border px-3 text-sm hover:bg-slate-50"
                 >
-                  Clear
+                  Clear visible
                 </button>
               </div>
             </div>
@@ -222,7 +266,9 @@ export default function RolesPage() {
               {loading ? (
                 <div className="text-sm text-slate-500">Loading...</div>
               ) : visiblePerms.length === 0 ? (
-                <div className="text-sm text-slate-500">No permissions found.</div>
+                <div className="text-sm text-slate-500">
+                  No permissions found.
+                </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
                   {visiblePerms.map((p) => {
@@ -232,15 +278,18 @@ export default function RolesPage() {
                         key={p}
                         className={cx(
                           "flex items-center gap-2 rounded-md border px-3 py-2 text-sm cursor-pointer",
-                          on ? "bg-slate-50" : "bg-white"
+                          on ? "bg-slate-50" : "bg-white",
                         )}
                       >
                         <input
                           type="checkbox"
+                          disabled={readOnly}
                           checked={on}
                           onChange={() => togglePerm(p)}
                         />
-                        <span className="truncate" title={p}>{p}</span>
+                        <span className="truncate" title={p}>
+                          {labels.get(p)}
+                        </span>
                       </label>
                     );
                   })}
@@ -249,7 +298,11 @@ export default function RolesPage() {
             </div>
 
             <div className="mt-4 text-xs text-slate-500">
-              * Permission list is auto-generated from <code className="px-1 py-0.5 rounded bg-slate-100">menuConfig.ts</code>.
+              * Permission list is auto-generated from{" "}
+              <code className="px-1 py-0.5 rounded bg-slate-100">
+                menuConfig.ts
+              </code>
+              .
             </div>
           </div>
         </div>

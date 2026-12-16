@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -1142,16 +1143,16 @@ export default function ProductionStatusPage() {
           )}
 
           <div className="flex gap-2">
-            <Button
+            <MenuExport><Button
               variant="outline"
               onClick={exportExcel}
               disabled={loading || exporting}
             >
               Export Excel
-            </Button>
-            <Button onClick={exportPDF} disabled={loading || exporting}>
+            </Button></MenuExport>
+            <MenuExport><Button onClick={exportPDF} disabled={loading || exporting}>
               Export PDF
-            </Button>
+            </Button></MenuExport>
           </div>
         </div>
       </div>

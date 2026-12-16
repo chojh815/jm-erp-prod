@@ -1,3 +1,6 @@
+import { getApiIdentity } from "@/lib/apiIdentity";
+import { menuKeys } from "@/config/menuAccess";
+import { getEffectivePermissions } from "@/lib/effectiveAccess";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
@@ -25,64 +28,39 @@ export async function GET(req: NextRequest) {
     return bad("role is required");
   }
 
-  const { data, error } = await supabaseAdmin
+  const access = await getEffectivePermissions(null, role);
+  return ok({ role, permissions: access.defaults });
+}
+export async function POST(req: NextRequest) {
+  const actor = await getApiIdentity().catch(() => null);
+  if (actor?.role !== "admin") return bad("관리자만 변경할 수 있습니다.", 403);
+  const { role, changes } = await req.json();
+  if (
+    !["manager", "staff", "viewer"].includes(role) ||
+    !changes ||
+    typeof changes !== "object"
+  )
+    return bad("역할을 확인해 주세요.");
+  const entries = Object.entries(changes);
+  if (
+    !entries.length ||
+    entries.some(
+      ([k, v]) =>
+        !menuKeys.has(k) || k === "menu.admin.view" || typeof v !== "boolean",
+    )
+  )
+    return bad("메뉴 설정을 확인해 주세요.");
+  const rows = entries.map(([perm_key, allowed]) => ({
+    role,
+    perm_key,
+    allowed,
+  }));
+  const { error } = await supabaseAdmin
     .from("role_permission_defaults")
-    .select("perm_key, allowed")
-    .eq("role", role)
-    .eq("allowed", true)
-    .order("perm_key");
-
-  if (error) {
-    return bad(error.message, 500);
-  }
-
+    .upsert(rows, { onConflict: "role,perm_key" });
+  if (error) return bad(error.message, 500);
   return ok({
     role,
-    permissions: (data ?? []).map((r) => r.perm_key),
+    permissions: (await getEffectivePermissions(null, role)).defaults,
   });
-}
-
-/**
- * POST: role 권한 저장
- * body: { role: string, permissions: string[] }
- */
-export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const role: string | undefined = body?.role;
-  const permissions: string[] = Array.isArray(body?.permissions)
-    ? body.permissions
-    : [];
-
-  if (!role) {
-    return bad("role is required");
-  }
-
-  // 1) 기존 role rows 전체 삭제
-  const { error: delErr } = await supabaseAdmin
-    .from("role_permission_defaults")
-    .delete()
-    .eq("role", role);
-
-  if (delErr) {
-    return bad(delErr.message, 500);
-  }
-
-  // 2) 다시 insert (allowed=true)
-  if (permissions.length > 0) {
-    const rows = permissions.map((perm) => ({
-      role,
-      perm_key: perm,
-      allowed: true,
-    }));
-
-    const { error: insErr } = await supabaseAdmin
-      .from("role_permission_defaults")
-      .insert(rows);
-
-    if (insErr) {
-      return bad(insErr.message, 500);
-    }
-  }
-
-  return ok({ role, permissions });
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import {usePathname} from "next/navigation";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 type MePermissionsResponse = {
@@ -31,7 +32,9 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
   const [permissions, setPermissions] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  const generation=React.useRef(0);
   const load = useCallback(async () => {
+    const seq=++generation.current;
     setLoading(true);
     setError(null);
 
@@ -51,6 +54,7 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
         data = null;
       }
 
+      if(seq!==generation.current)return;
       if (!res.ok || !data?.success) {
         const msg = data?.error || `Failed to load permissions (${res.status})`;
         setEmail(null);
@@ -64,18 +68,20 @@ export function PermissionsProvider({ children }: { children: React.ReactNode })
       setRole(data.role ?? null);
       setPermissions(Array.isArray(data.permissions) ? data.permissions : []);
     } catch (e: any) {
+      if(seq!==generation.current)return;
       setEmail(null);
       setRole(null);
       setPermissions([]);
       setError(e?.message || "Failed to load permissions");
     } finally {
-      setLoading(false);
+      if(seq===generation.current)setLoading(false);
     }
   }, []);
 
+  const pathname=usePathname();
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load,pathname]);
 
   const has = useCallback(
     (perm?: PermissionInput) => {

@@ -12,7 +12,7 @@ const json = (data: object, status = 200) =>
 async function identity() {
   const actor = await getApiIdentity();
   const can = (permission: string) => actor.role === "admin" || actor.permissions.includes(permission);
-  if (!can("po.view")) throw new ApiIdentityError("Forbidden", 403);
+  if (!can("menu.ask.view")) throw new ApiIdentityError("Forbidden", 403);
   return {
     shipment: can("shipment.view"),
     invoice: can("invoice.view"),

@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import useSWR from "swr";
 import AppShell from "@/components/layout/AppShell";
@@ -205,8 +206,8 @@ export default function SampleDashboardPage() {
     <AppShell title="Sample Dashboard">
       <div className="space-y-6">
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={exportExcel} disabled={!data}>Export Excel</Button>
-          <Button type="button" variant="secondary" onClick={exportPdf} disabled={!data}>PDF / Print</Button>
+          <MenuExport><Button type="button" variant="outline" onClick={exportExcel} disabled={!data}>Export Excel</Button></MenuExport>
+          <MenuExport><Button type="button" variant="secondary" onClick={exportPdf} disabled={!data}>PDF / Print</Button></MenuExport>
         </div>
 
         <div className="grid gap-4 md:grid-cols-7">

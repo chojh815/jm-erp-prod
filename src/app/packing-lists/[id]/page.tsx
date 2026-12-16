@@ -1,5 +1,6 @@
 // src/app/packing-lists/[id]/page.tsx
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -1455,12 +1456,12 @@ export default function PackingListDetailPage() {
             <Button onClick={handleSave} disabled={saving || exporting || !!header.is_deleted}>
               {saving ? "Saving..." : "Save"}
             </Button>
-            <Button variant="outline" onClick={handleExcel} disabled={saving || exporting}>
+            <MenuExport><Button variant="outline" onClick={handleExcel} disabled={saving || exporting}>
               {exporting ? "Excel..." : "Excel"}
-            </Button>
-            <Button onClick={() => handlePdf(false)} disabled={exporting}>
+            </Button></MenuExport>
+            <MenuExport><Button onClick={() => handlePdf(false)} disabled={exporting}>
               {exporting ? "PDF..." : "PDF / Print"}
-            </Button>
+            </Button></MenuExport>
           </div>
         </div>
 

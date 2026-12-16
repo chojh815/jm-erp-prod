@@ -92,6 +92,47 @@ const change = (el, value) =>
   act(() => {
     el.props.onChange({ target: { value } });
   });
+test("copy menu preview freezes allowed and denied without changing role", async () => {
+  const users = ["B", "A"].map((user_id) => ({
+    user_id,
+    email: user_id + "@test",
+    role: user_id === "B" ? "staff" : "manager",
+    is_active: true,
+  }));
+  let sent;
+  global.fetch = async (url, opts) => {
+    if (opts.method === "PATCH") {
+      sent = JSON.parse(opts.body);
+      return response({ success: true });
+    }
+    return response({
+      users,
+      user: users[1],
+      base_permissions: ["menu.banks.view"],
+      overrides: [],
+      effective_permissions: ["menu.receipts.view"],
+    });
+  };
+  await act(async () => {
+    app = Renderer.create(
+      React.createElement(load("app/admin/users/page.tsx").default),
+    );
+  });
+  change(field("권한을 가져올 사용자"), "A");
+  await act(async () => {
+    await button("권한 복사 미리보기").props.onClick();
+  });
+  assert.equal(sent, undefined);
+  await act(async () => {
+    await button("Save (").props.onClick();
+  });
+  assert.equal(sent.user_id, "B");
+  assert.equal(sent.changes["menu.receipts.view"], "allow");
+  assert.equal(sent.changes["menu.banks.view"], "deny");
+  assert.equal(sent.changes["menu.admin.view"], undefined);
+  assert.equal(sent.role, undefined);
+  act(() => app.unmount());
+});
 test("preset, paste, matrix price, save, draft recovery", async () => {
   let expire = false;
   let saved,

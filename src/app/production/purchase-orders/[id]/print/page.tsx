@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import Link from "next/link";
@@ -131,13 +132,13 @@ export default function ProductionOrderPrintPage({
           >
             Back
           </Link>
-          <button
+          <MenuExport><button
             className="inline-flex h-9 items-center rounded-md bg-slate-900 px-4 text-sm text-white hover:bg-slate-800"
             onClick={handleDownloadPdf}
             disabled={loading || exportingPdf || !!error || !header}
           >
             {exportingPdf ? "Generating PDF..." : "Download PDF"}
-          </button>
+          </button></MenuExport>
         </div>
       </div>
 

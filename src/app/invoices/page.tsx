@@ -1,5 +1,6 @@
 // src/app/invoices/page.tsx
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -779,9 +780,9 @@ export default function InvoicesPage() {
                                 >
                                   Detail
                                 </Button>
-                                <Button size="sm" onClick={() => window.open(`/invoices/${r.id}?autoPdf=1`, "_blank")} disabled={busy}>
+                                <MenuExport><Button size="sm" onClick={() => window.open(`/invoices/${r.id}?autoPdf=1`, "_blank")} disabled={busy}>
                                   {busy ? "PDF..." : "PDF"}
-                                </Button>
+                                </Button></MenuExport>
                                 <Button
                                   size="sm"
                                   variant="destructive"
@@ -916,12 +917,12 @@ export default function InvoicesPage() {
                                 Detail
                               </Button>
                               {/* ✅ 여기만 통일: 리스트에서 바로 새 탭 열기 (detail 페이지가 autoPdf 감지해서 생성) */}
-                              <Button
+                              <MenuExport><Button
                                 size="sm"
                                 onClick={() => window.open(`/packing-lists/${r.id}?autoPdf=1`, "_blank")}
                               >
                                 PDF
-                              </Button>
+                              </Button></MenuExport>
                               <Button
                                 size="sm"
                                 variant="destructive"

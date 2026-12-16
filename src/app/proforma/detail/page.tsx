@@ -1,5 +1,6 @@
 // src/app/proforma/list/page.tsx
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
@@ -519,7 +520,7 @@ export default function ProformaListPage() {
                           >
                             Open PO
                           </Button>
-                          <Button
+                          <MenuExport><Button
                             type="button"
                             size="sm"
                             className="h-7 px-3 text-[11px]"
@@ -527,7 +528,7 @@ export default function ProformaListPage() {
                             disabled={exportingId === pi.id}
                           >
                             {exportingId === pi.id ? "Making PDF..." : "PDF"}
-                          </Button>
+                          </Button></MenuExport>
                         </div>
                       </td>
                     </tr>

@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import Link from "next/link";
@@ -405,10 +406,10 @@ export default function ProductionOrderForm({ orderId }: Props) {
               </Button>
             ) : null}
             {isEdit ? (
-              <Button variant="outline" onClick={openPrintPage}>
+              <MenuExport><Button variant="outline" onClick={openPrintPage}>
                 <Printer className="h-4 w-4" />
                 Print / PDF
-              </Button>
+              </Button></MenuExport>
             ) : null}
             <Button onClick={handleSave} disabled={saving || loading}>
               <Save className="h-4 w-4" />

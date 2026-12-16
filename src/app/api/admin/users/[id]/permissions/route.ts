@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { PERMISSIONS, ROLE_DEFAULT_PERMISSIONS } from "@/config/permissions";
+import {getEffectivePermissions,normalizeRole} from "@/lib/effectiveAccess";
 
 export const dynamic = "force-dynamic";
 
@@ -60,10 +60,6 @@ function uniq(arr: string[]) {
   return Array.from(new Set(arr));
 }
 
-function normalizeRole(r: any) {
-  return String(r || "viewer").toLowerCase();
-}
-
 async function loadUserProfile(userId: string) {
   const { data, error } = await supabaseAdmin
     .from("user_profiles")
@@ -72,43 +68,6 @@ async function loadUserProfile(userId: string) {
     .maybeSingle();
   if (error) throw new Error(error.message);
   return data;
-}
-
-async function loadOverrides(userId: string) {
-  // 테이블 스키마가 약간 달라도 대응: select("*") 후 키 추출
-  const { data, error } = await supabaseAdmin
-    .from("user_permission_overrides")
-    .select("*")
-    .eq("user_id", userId);
-  if (error) {
-    const msg = (error.message || "").toLowerCase();
-    if (msg.includes("does not exist") || msg.includes("relation")) return [];
-    throw new Error(error.message);
-  }
-  return (data || []).map((r: any) => ({
-    user_id: r.user_id,
-    perm_key: r.perm_key ?? r.permission_key ?? r.permission ?? r.perm ?? r.key,
-    allowed: r.allowed,
-    updated_at: r.updated_at ?? null,
-    created_at: r.created_at ?? null,
-  })).filter((r: any) => !!r.perm_key);
-}
-
-function calcEffective(role: string, overrides: Array<{ perm_key: string; allowed: boolean }>) {
-  if (role === "admin") {
-    const all = [...PERMISSIONS].map(String);
-    return { base: all, allow: [], deny: [], effective: all };
-  }
-
-  const base = (ROLE_DEFAULT_PERMISSIONS[role] ||
-    ROLE_DEFAULT_PERMISSIONS["viewer"] ||
-    []) as string[];
-
-  const allow = new Set(overrides.filter(o => o.allowed === true).map(o => String(o.perm_key)));
-  const deny = new Set(overrides.filter(o => o.allowed === false).map(o => String(o.perm_key)));
-
-  const merged = uniq([...base, ...Array.from(allow)]).filter(p => !deny.has(p));
-  return { base, allow: Array.from(allow), deny: Array.from(deny), effective: merged };
 }
 
 export async function GET(_: Request, ctx: { params: { id: string } }) {
@@ -123,9 +82,8 @@ export async function GET(_: Request, ctx: { params: { id: string } }) {
     if (!prof?.user_id) return bad("User not found", 404);
 
     const role = normalizeRole(prof.role);
-    const overrides = await loadOverrides(userId);
-    const effective = calcEffective(role, overrides as any);
-
+    const access=await getEffectivePermissions(userId,role);
+    const overrides=access.overrides.user_overrides;
     return ok({
       user: {
         user_id: prof.user_id,
@@ -135,12 +93,9 @@ export async function GET(_: Request, ctx: { params: { id: string } }) {
         is_active: prof.is_active ?? true,
       },
       overrides,
-      base_permissions: effective.base,
-      effective_permissions: effective.effective,
-      summary: {
-        allow: effective.allow,
-        deny: effective.deny,
-      },
+      base_permissions:access.defaults,
+      effective_permissions:access.permissions,
+      summary:{allow:access.overrides.grants,deny:access.overrides.revokes},
     });
   } catch (e: any) {
     return bad(e?.message || "Server error", 500);

@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
@@ -620,12 +621,12 @@ export default function ProfitabilityClient() {
               <div className="space-y-1">
                 <Label>Exports</Label>
                 <div className="flex gap-2">
-                  <Button variant="outline" onClick={exportExcel} disabled={!rows.length}>
+                  <MenuExport><Button variant="outline" onClick={exportExcel} disabled={!rows.length}>
                     Excel
-                  </Button>
-                  <Button variant="outline" onClick={exportPDF} disabled={!rows.length}>
+                  </Button></MenuExport>
+                  <MenuExport><Button variant="outline" onClick={exportPDF} disabled={!rows.length}>
                     PDF
-                  </Button>
+                  </Button></MenuExport>
                 </div>
               </div>
             </div>

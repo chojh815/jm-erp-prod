@@ -295,7 +295,8 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const guard = await assertApiPermission("po.view");
+    const shipment = new URL(_req.url).searchParams.get("options") === "shipment";
+    const guard = await assertApiPermission(shipment ? "menu.shipments.create" : "menu.createPo.view");
     if (guard) return guard;
 
     const poHeaderId = params?.id;
@@ -399,6 +400,15 @@ export async function GET(
       };
     });
 
+    if (shipment) {
+      const fields = ["id", "po_header_id", "line_no", "buyer_style_no", "buyer_style_code",
+        "style_no", "jm_style_no", "jm_style_code", "description", "color", "size",
+        "qty", "order_qty", "remaining_qty", "unit_price", "ship_mode", "courier_carrier"];
+      const lines = enrichedLines.map(line => Object.fromEntries(
+        fields.map(field => [field, (line as Record<string, unknown>)[field]]),
+      ));
+      return NextResponse.json({ success: true, lines });
+    }
     return NextResponse.json({ success: true, header: hydratedHeader, lines: enrichedLines });
   } catch (err: any) {
     console.error("Get PO Fatal:", err);

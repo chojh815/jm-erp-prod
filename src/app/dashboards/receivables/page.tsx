@@ -1,4 +1,5 @@
  "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import AppShell from "@/components/layout/AppShell";
@@ -415,9 +416,9 @@ export default function ReceivablesDashboardPage() {
               </div>
             </div>
             <div className="flex gap-2">
-              <Button onClick={exportExcel} disabled={!data}>
+              <MenuExport><Button onClick={exportExcel} disabled={!data}>
                 Export Excel
-              </Button>
+              </Button></MenuExport>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">

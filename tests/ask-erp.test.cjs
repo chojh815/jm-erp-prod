@@ -67,7 +67,7 @@ test("Ask ERP checks permissions and supports direct lookup with no AI credentia
   }));
   assert.equal((await post("4500100101")).status, 403);
   assert.equal((await post("MK23", "style")).status, 403);
-  permissions = ["po.view", "shipment.view"];
+  permissions = ["menu.ask.view", "shipment.view"];
   const styleResponse = await post("ＭＫ２３", "style");
   assert.deepEqual(await styleResponse.json(), {
     style: "MK23", orders: [{ buyerStyle: "MK23", poNo: "4500100101" }],

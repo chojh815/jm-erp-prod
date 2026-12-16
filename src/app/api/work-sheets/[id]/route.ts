@@ -843,6 +843,15 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     const data = await loadAll(id);
     if (!data.header) return bad("Work sheet not found", 404);
 
+    if(new URL(req.url).searchParams.get("options")==="inhouse"){
+      const lines=(data.lines||[]).filter((r:any)=>r.production_mode==="IN_HOUSE").map((r:any)=>({
+        id:r.id,qty:r.qty,jm_style_no:r.jm_style_no,buyer_style:r.buyer_style,description:r.description,production_mode:r.production_mode,vendor_id:r.vendor_id
+      }));
+      const materialsByLineId=Object.fromEntries(lines.map((line:any)=>[line.id,(data.materialsByLineId?.[line.id]||[]).map((m:any)=>({
+        id:m.id,work_sheet_line_id:line.id,material_type:m.material_type,material_name:m.material_name,spec_text:m.spec_text,note:m.note,source_vendor_id:m.source_vendor_id,source_vendor_text:m.source_vendor_text
+      }))]));
+      return ok({lines,materialsByLineId});
+    }
     return ok(withNoteAliases(data));
   } catch (e: any) {
     return bad(e?.message ?? "Server error", 500);

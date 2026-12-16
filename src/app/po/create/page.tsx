@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import { plannedFxLabel, type PlannedFx } from "@/lib/plannedFx";
 import * as React from "react";
@@ -3262,22 +3263,22 @@ const canCreateProforma =
                           Line Items
                         </CardTitle>
                         <div className="flex items-center gap-2">
-                          <Button
+                          <MenuExport><Button
                             type="button"
                             variant="outline"
                             size="sm"
                             onClick={handleExportPdf}
                           >
                             Export PDF
-                          </Button>
-                          <Button
+                          </Button></MenuExport>
+                          <MenuExport><Button
                             type="button"
                             variant="outline"
                             size="sm"
                             onClick={handleExportExcel}
                           >
                             Excel
-                          </Button>
+                          </Button></MenuExport>
                           <Button
                             type="button"
                             size="sm"

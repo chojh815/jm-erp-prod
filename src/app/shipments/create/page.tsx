@@ -212,7 +212,7 @@ export default function ShipmentsCreateFromPoPage() {
         setSelectedHeaders(hs);
 
         const poResults = await Promise.all(selectedPoIds.map(async (id) => {
-          const response = await fetch(`/api/orders/${encodeURIComponent(id)}`, { cache: "no-store" });
+          const response = await fetch(`/api/orders/${encodeURIComponent(id)}?options=shipment`, { cache: "no-store" });
           const result = await response.json();
           if (!response.ok || !result.success) throw new Error(result.error || "Failed to load PO quantities.");
           return result.lines ?? [];

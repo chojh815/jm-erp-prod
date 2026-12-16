@@ -16,7 +16,10 @@ export { db, QuoteError };
 export async function quoteActor(
   action: "view" | "edit" | "create" | "delete" = "view",
 ) {
-  const a = await getApiIdentity();
+  const actor = await getApiIdentity();
+  const a={...actor,permissions:actor.permissions.filter(p=>!p.startsWith("dev.costings.")).concat(
+    actor.permissions.filter(p=>p.startsWith("menu.quotes.")).map(p=>p.replace("menu.quotes.","dev.costings."))
+  )};
   if (
     !a.permissions.includes("dev.costings.view") ||
     (action !== "view" && !a.permissions.includes("dev.costings." + action))

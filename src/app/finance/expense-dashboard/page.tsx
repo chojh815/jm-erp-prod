@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import AppShell from "@/components/layout/AppShell";
@@ -255,9 +256,9 @@ export default function ExpenseDashboardPage() {
             <Button onClick={load} disabled={loading} className="h-8 bg-blue-600 text-xs text-white hover:bg-blue-700">
               {loading ? "Loading..." : "Refresh"}
             </Button>
-            <Button onClick={exportPdf} className="h-8 bg-blue-600 text-xs text-white hover:bg-blue-700">
+            <MenuExport><Button onClick={exportPdf} className="h-8 bg-blue-600 text-xs text-white hover:bg-blue-700">
               PDF
-            </Button>
+            </Button></MenuExport>
           </div>
         </div>
 

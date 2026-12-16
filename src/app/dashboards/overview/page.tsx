@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -623,12 +624,12 @@ export default function OverviewDashboardPage() {
 
   const headerRight = (
     <div className="flex items-center gap-2">
-      <Button variant="outline" onClick={exportExcel} disabled={loading || !data}>
+      <MenuExport><Button variant="outline" onClick={exportExcel} disabled={loading || !data}>
         Export Excel
-      </Button>
-      <Button variant="secondary" onClick={exportPdf} disabled={loading || !data}>
+      </Button></MenuExport>
+      <MenuExport><Button variant="secondary" onClick={exportPdf} disabled={loading || !data}>
         PDF / Print
-      </Button>
+      </Button></MenuExport>
       <Button
         variant="secondary"
         onClick={() => {

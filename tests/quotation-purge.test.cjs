@@ -108,7 +108,7 @@ const ctx = { params: { id: Q } },
 function fixture() {
   actor = {
     user: { id: U },
-    permissions: ["dev.costings.view", "dev.costings.delete"],
+    permissions: ["menu.quotes.view", "menu.quotes.delete"],
   };
   calls = [];
   removals = [];
@@ -158,7 +158,7 @@ test("anonymous cannot inspect, purge or retry file deletion", async () => {
 });
 test("view/create permissions alone do not grant permanent deletion", async () => {
   fixture();
-  actor.permissions = ["dev.costings.view", "dev.costings.create"];
+  actor.permissions = ["menu.quotes.view", "menu.quotes.create"];
   assert.equal((await purge.GET(request({}), ctx)).status, 403);
   assert.equal((await purge.POST(request(body()), ctx)).status, 403);
   assert.equal((await cleanup.POST(request({}), ctx)).status, 403);

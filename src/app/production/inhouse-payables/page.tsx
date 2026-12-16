@@ -311,7 +311,7 @@ export default function InhousePayablesPage() {
   }, [visibleRows]);
 
   async function loadWorkSheets() {
-    const res = await fetch("/api/work-sheets/list?all=1", { cache: "no-store" });
+    const res = await fetch("/api/work-sheets/list?all=1&options=inhouse", { cache: "no-store" });
     const json = await res.json();
     if (!res.ok || !json?.success) throw new Error(json?.error || "Failed to load work sheets");
     const list = (json.rows || []).filter(
@@ -328,7 +328,7 @@ export default function InhousePayablesPage() {
   }
 
   async function loadCashAccounts() {
-    const res = await fetch("/api/finance/cash-accounts?active_only=true", { cache: "no-store" });
+    const res = await fetch("/api/finance/cash-options", { cache: "no-store" });
     const json = await res.json();
     if (!res.ok || !json?.ok) throw new Error(json?.error || "Failed to load cash accounts");
     setCashAccounts(json.items || []);
@@ -380,7 +380,7 @@ export default function InhousePayablesPage() {
       setLineId("");
       return;
     }
-    const res = await fetch(`/api/work-sheets/${id}`, { cache: "no-store" });
+    const res = await fetch(`/api/work-sheets/${id}?options=inhouse`, { cache: "no-store" });
     const json = await res.json();
     if (!res.ok || !json?.success) throw new Error(json?.error || "Failed to load work sheet detail");
     const rawLines = json.lines || [];

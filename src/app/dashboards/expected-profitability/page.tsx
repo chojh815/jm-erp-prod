@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import { plannedFxLabel, type PlannedFx } from "@/lib/plannedFx";
 import * as React from "react";
@@ -656,12 +657,12 @@ export default function ExpectedProfitabilityPage() {
               <Button variant="outline" onClick={() => void saveMonthlyFx()} disabled={savingFx || !canManageFx}>
                 {savingFx ? "Saving FX..." : "Save Monthly FX"}
               </Button>
-              <Button variant="outline" onClick={() => void handleExportExcel()} disabled={loading || rows.length === 0}>
+              <MenuExport><Button variant="outline" onClick={() => void handleExportExcel()} disabled={loading || rows.length === 0}>
                 Export Excel
-              </Button>
-              <Button variant="outline" onClick={handleExportPdf} disabled={loading || rows.length === 0}>
+              </Button></MenuExport>
+              <MenuExport><Button variant="outline" onClick={handleExportPdf} disabled={loading || rows.length === 0}>
                 Export PDF
-              </Button>
+              </Button></MenuExport>
             </div>
           </CardContent>
         </Card>

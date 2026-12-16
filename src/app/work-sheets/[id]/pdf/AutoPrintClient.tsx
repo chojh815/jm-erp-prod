@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 
@@ -60,13 +61,13 @@ export default function AutoPrintClient({ title }: { title?: string }) {
       `}</style>
 
       <div className="ws-toolbar">
-        <button
+        <MenuExport><button
           type="button"
           className="ws-btn ws-btn-print"
           onClick={() => window.print()}
         >
           Print
-        </button>
+        </button></MenuExport>
         <button
           type="button"
           className="ws-btn ws-btn-close"

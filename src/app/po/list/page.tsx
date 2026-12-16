@@ -1,5 +1,6 @@
 // src/app/po/list/page.tsx
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -1619,12 +1620,12 @@ export default function PurchaseOrderListPage() {
                   </span>
                 </div>
                 <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={handleExportExcel} disabled={exporting || loading}>
+                  <MenuExport><Button variant="outline" size="sm" onClick={handleExportExcel} disabled={exporting || loading}>
                     Export Excel
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={handleExportPdf} disabled={exporting || loading}>
+                  </Button></MenuExport>
+                  <MenuExport><Button variant="outline" size="sm" onClick={handleExportPdf} disabled={exporting || loading}>
                     Export PDF
-                  </Button>
+                  </Button></MenuExport>
                 </div>
 
                 <div className="flex items-center gap-3">

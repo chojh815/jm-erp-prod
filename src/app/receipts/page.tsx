@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
@@ -292,7 +293,7 @@ export default function ReceiptsPage() {
     setBanksLoading(true);
     setErrorMsg("");
     try {
-      const res = await fetch("/api/bank-accounts/list?active_only=1&include_any=1", {
+      const res = await fetch("/api/bank-accounts/options", {
         method: "GET",
         cache: "no-store",
       });
@@ -728,17 +729,17 @@ export default function ReceiptsPage() {
                   Cancel Edit
                 </Button>
               )}
-              <Button variant="secondary" onClick={exportExcelCSV} disabled={!buyerId}>
+              <MenuExport><Button variant="secondary" onClick={exportExcelCSV} disabled={!buyerId}>
                 Export Excel (CSV)
-              </Button>
-              <Button
+              </Button></MenuExport>
+              <MenuExport><Button
                 variant="secondary"
                 onClick={() => openReceiptPdf(lastSavedReceiptId)}
                 disabled={!lastSavedReceiptId}
                 title={lastSavedReceiptId ? "Open last saved receipt PDF" : "Save a receipt first"}
               >
                 PDF
-              </Button>
+              </Button></MenuExport>
               <Button onClick={onSave} disabled={!canSave}>
                 {saving ? "Saving..." : editingReceiptId ? "Update Receipt" : "Save Deposit"}
               </Button>
@@ -931,9 +932,9 @@ export default function ReceiptsPage() {
               <Button variant="secondary" onClick={() => loadReceipts(buyerId)} disabled={receiptsLoading}>
                 Refresh
               </Button>
-              <Button variant="secondary" onClick={exportReceiptsCSV} disabled={receipts.length === 0}>
+              <MenuExport><Button variant="secondary" onClick={exportReceiptsCSV} disabled={receipts.length === 0}>
                 Export History (CSV)
-              </Button>
+              </Button></MenuExport>
             </div>
           </CardHeader>
           <CardContent>
@@ -1002,9 +1003,9 @@ export default function ReceiptsPage() {
                                 >
                                   {loadingEditId === row.id ? "Loading..." : "Edit"}
                                 </Button>
-                                <Button type="button" variant="secondary" onClick={() => openReceiptPdf(row.id)}>
+                                <MenuExport><Button type="button" variant="secondary" onClick={() => openReceiptPdf(row.id)}>
                                   PDF
-                                </Button>
+                                </Button></MenuExport>
                                 <Button
                                   type="button"
                                   variant="destructive"

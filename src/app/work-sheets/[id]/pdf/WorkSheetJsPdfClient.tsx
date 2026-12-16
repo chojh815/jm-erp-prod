@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React from "react";
 import { useRouter } from "next/navigation";
@@ -373,7 +374,7 @@ export default function WorkSheetJsPdfClient({ mode, header, line, materials }: 
           zIndex: 50,
         }}
       >
-        <button
+        <MenuExport><button
           onClick={onPrint}
           style={{
             padding: "10px 14px",
@@ -386,7 +387,7 @@ export default function WorkSheetJsPdfClient({ mode, header, line, materials }: 
           }}
         >
           Print / PDF
-        </button>
+        </button></MenuExport>
         <button
           onClick={() => router.back()}
           style={{

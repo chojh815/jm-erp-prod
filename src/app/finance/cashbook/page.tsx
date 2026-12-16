@@ -1,4 +1,5 @@
 'use client'
+import MenuExport from "@/components/auth/MenuExport";
 
 import { useEffect, useMemo, useState } from 'react'
 
@@ -1042,12 +1043,12 @@ export default function CashbookPage() {
             <option value="en">Excel English</option>
             <option value="zh">Excel 中文简体</option>
           </select>
-          <button onClick={exportCashbookExcel} className={compactBtn}>
+          <MenuExport><button onClick={exportCashbookExcel} className={compactBtn}>
             Excel
-          </button>
-          <button onClick={exportCashbookPdf} className={compactBtn}>
+          </button></MenuExport>
+          <MenuExport><button onClick={exportCashbookPdf} className={compactBtn}>
             PDF
-          </button>
+          </button></MenuExport>
           <button onClick={refreshAll} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700">
             Refresh
           </button>
@@ -1188,9 +1189,9 @@ export default function CashbookPage() {
           <button onClick={resetAccountForm} className={compactBtn}>
             Reset
           </button>
-          <button onClick={exportSelectedBankDetailPdf} className={compactBtn}>
+          <MenuExport><button onClick={exportSelectedBankDetailPdf} className={compactBtn}>
             Bank PDF
-          </button>
+          </button></MenuExport>
           <button onClick={saveAccount} disabled={savingAccount} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700 disabled:opacity-50">
             {savingAccount ? 'Saving...' : editingAccountId ? 'Update Account' : 'Save Account'}
           </button>

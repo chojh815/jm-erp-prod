@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
@@ -1126,12 +1127,12 @@ export default function VendorDashboardPage() {
                 >
                   Reset
                 </Button>
-                <Button className="min-w-[92px]" variant="outline" onClick={handleExportExcel} disabled={loading}>
+                <MenuExport><Button className="min-w-[92px]" variant="outline" onClick={handleExportExcel} disabled={loading}>
                   Excel
-                </Button>
-                <Button className="min-w-[92px]" variant="outline" onClick={handleExportPdf} disabled={loading}>
+                </Button></MenuExport>
+                <MenuExport><Button className="min-w-[92px]" variant="outline" onClick={handleExportPdf} disabled={loading}>
                   PDF
-                </Button>
+                </Button></MenuExport>
               </div>
             </div>
           </CardContent>

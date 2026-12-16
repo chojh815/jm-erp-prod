@@ -237,10 +237,10 @@ function fixture() {
   actor = {
     user: { id: U, email: "staff@example.com" },
     permissions: [
-      "dev.costings.view",
-      "dev.costings.create",
-      "dev.costings.edit",
-      "dev.costings.delete",
+      "menu.quotes.view",
+      "menu.quotes.create",
+      "menu.quotes.edit",
+      "menu.quotes.delete",
     ],
   };
   rpcs = [];
@@ -364,7 +364,7 @@ test("anonymous cannot read, create, save, delete, bootstrap, export or upload",
 });
 test("view-only caller cannot mutate any quotation path", async () => {
   fixture();
-  actor.permissions = ["dev.costings.view"];
+  actor.permissions = ["menu.quotes.view"];
   assert.equal((await route.PUT(req(saveBody()), ctx)).status, 403);
   assert.equal((await fromCosting.POST(req({ costing_id: C }))).status, 403);
   assert.equal((await route.DELETE(req({}), ctx)).status, 403);

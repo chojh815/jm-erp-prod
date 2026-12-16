@@ -1,5 +1,6 @@
 // src/app/dev/product-register/page.tsx
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import React from "react";
 import { useRouter } from "next/navigation";
@@ -2600,7 +2601,7 @@ export default function ProductRegisterPage() {
                     Delete
                   </Button>
 
-                  <Button
+                  <MenuExport><Button
                     type="button"
                     variant="outline"
                     className="h-10 px-4 text-sm"
@@ -2608,8 +2609,8 @@ export default function ProductRegisterPage() {
                     disabled={hasInvalidNumericFields || exportingExcel}
                   >
                     {exportingExcel ? "Exporting..." : "Export Excel"}
-                  </Button>
-                  <Button
+                  </Button></MenuExport>
+                  <MenuExport><Button
                     type="button"
                     variant="outline"
                     className="h-10 px-4 text-sm"
@@ -2617,7 +2618,7 @@ export default function ProductRegisterPage() {
                     disabled={hasInvalidNumericFields}
                   >
                     Export PDF
-                  </Button>
+                  </Button></MenuExport>
                   <Button
                     type="button"
                     className="h-10 px-6 text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white"

@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 
 import * as React from "react";
 import Link from "next/link";
@@ -856,12 +857,12 @@ export default function ProductionDashboardPage() {
                 <Button type="button" variant="outline" onClick={resetFilters}>
                   Reset
                 </Button>
-                <Button type="button" variant="outline" onClick={exportExcel} disabled={loading}>
+                <MenuExport><Button type="button" variant="outline" onClick={exportExcel} disabled={loading}>
                   Export Excel
-                </Button>
-                <Button type="button" variant="secondary" onClick={exportPdf} disabled={loading}>
+                </Button></MenuExport>
+                <MenuExport><Button type="button" variant="secondary" onClick={exportPdf} disabled={loading}>
                   PDF / Print
-                </Button>
+                </Button></MenuExport>
                 <div className="text-sm text-slate-500">
                   Today: <span className="font-medium text-slate-700">{today}</span>
                 </div>

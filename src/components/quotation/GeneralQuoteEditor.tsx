@@ -1,4 +1,5 @@
 "use client";
+import MenuExport from "@/components/auth/MenuExport";
 import {quoteResponse,quoteExpiry} from "@/lib/quoteSession";
 import React from "react";
 import PackTools from "./PackTools";
@@ -656,20 +657,20 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           >
             수정본 만들기
           </button>
-          <button
+          <MenuExport><button
             className="rounded border px-3 py-2 text-sm"
             disabled={busy || dirty}
             onClick={() => output("pdf")}
           >
             PDF / Print
-          </button>
-          <button
+          </button></MenuExport>
+          <MenuExport><button
             className="rounded border px-3 py-2 text-sm"
             disabled={busy || dirty}
             onClick={() => output("excel")}
           >
             Excel (XLSX)
-          </button>
+          </button></MenuExport>
         </div>
       )}
       {data?.versions?.length > 1 && <section className="space-y-2 rounded border p-4">
