@@ -88,6 +88,15 @@ export function quoteDate(v: any, required = false) {
     throw new QuoteError("올바른 날짜가 필요합니다.");
   return s;
 }
+export function defaultQuoteExpiry(date: string) {
+  if (!date) return "";
+  const expiry = new Date(quoteDate(date, true) + "T00:00:00Z");
+  const day = expiry.getUTCDate();
+  expiry.setUTCMonth(expiry.getUTCMonth() + 7, 0);
+  expiry.setUTCDate(Math.min(day, expiry.getUTCDate()));
+  if (expiry.getUTCFullYear() > 9999) throw new QuoteError("견적 날짜를 확인해 주세요.");
+  return expiry.toISOString().slice(0, 10);
+}
 export function normalizeQuotePolicy(input: Partial<QuotePolicy> | undefined): QuotePolicy {
   const fx = numeric(input?.fx, "CNY / USD") ?? DEFAULT_QUOTE_POLICY.fx;
   const target = numeric(input?.target, "목표 배수") ?? DEFAULT_QUOTE_POLICY.target;

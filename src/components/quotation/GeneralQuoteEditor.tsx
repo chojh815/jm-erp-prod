@@ -9,6 +9,7 @@ import { DEFAULT_QUOTE_POLICY, packCost, quotePrice, sharedCostWarnings } from "
 import { CostEvidence, PriceIndicator, compareQuotes, quoteRequest } from "./QuotePhaseOne";
 import {
   assertQuoteReady,
+  defaultQuoteExpiry,
   type QuoteDocument,
   type QuoteLine,
 } from "@/lib/generalQuoteRules";
@@ -37,6 +38,7 @@ function line(): QuoteLine {
   };
 }
 function empty(): QuoteDocument {
+  const date = today();
   return {
     header: {
       buyer_id: null,
@@ -44,9 +46,9 @@ function empty(): QuoteDocument {
       buyer_name: "",
       brand: "",
       subject: "",
-      quotation_date: today(),
-      received_at: today(),
-      valid_until: "",
+      quotation_date: date,
+      received_at: date,
+      valid_until: defaultQuoteExpiry(date),
       currency: "USD",
       incoterm: "FOB",
       remarks: "",
@@ -747,7 +749,7 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
           {[
             ["quotation_date", "견적 날짜"],
             ["received_at", "요청 받은 날짜"],
-            ["valid_until", "유효 기한"],
+            ["valid_until", "유효 기한 (기본 6개월)"],
           ].map(([key, label]) => (
             <label key={key} className="text-sm">
               {label}
@@ -755,9 +757,15 @@ export default function GeneralQuoteEditor({ id }: { id?: string }) {
                 type="date"
                 className={cls}
                 value={(doc.header as any)[key]}
+                onBlur={() => {
+                  if (key === "valid_until" && !doc.header.valid_until && doc.header.quotation_date)
+                    change((d) => { d.header.valid_until = defaultQuoteExpiry(d.header.quotation_date); });
+                }}
                 onChange={(e) =>
                   change((d) => {
                     (d.header as any)[key] = e.target.value;
+                    if (key === "quotation_date")
+                      d.header.valid_until = defaultQuoteExpiry(e.target.value);
                   })
                 }
               />

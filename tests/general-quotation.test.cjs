@@ -197,6 +197,10 @@ const rules = load("src/lib/generalQuoteRules.ts"),
   list = load("src/app/api/quotations/list/route.ts"),
   remove = load("src/app/api/quotations/delete/route.ts"),
   bootstrap = load("src/app/api/quotations/bootstrap/route.ts");
+test("quotation validity uses six calendar months and clamps month ends", async () => {
+  for (const [start, end] of [["2026-12-16","2027-06-16"],["2026-08-31","2027-02-28"],["2027-08-31","2028-02-29"],["2028-02-29","2028-08-29"],["2026-03-31","2026-09-30"],["",""]])
+    assert.equal(rules.defaultQuoteExpiry(start),end);
+});
 function document() {
   return {
     header: {
@@ -464,9 +468,17 @@ test("manual create keeps target separate and uses stable line IDs", async () =>
   );
   assert.equal(r.status, 200);
   const d = rpcs[0].args.p_document;
+  assert.equal(d.header.valid_until, "2027-05-01");
   assert.ok(rules.UUID.test(d.lines[0].id));
   assert.equal(d.lines[0].offer_price, null);
   assert.equal(d.header.buyer_name, "Buyer A");
+});
+test("custom offer expiry survives a draft save", async () => {
+  fixture();
+  const d = document();
+  d.header.valid_until = "2026-12-15";
+  await server.writeQuote("save", {user: {id:U}}, Q,V,1,d);
+  assert.equal(rpcs[0].args.p_document.header.valid_until,"2026-12-15");
 });
 test("archive and restore always use soft RPC operations", async () => {
   fixture();

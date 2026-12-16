@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import {
   QuoteError,
   normalizeQuote,
+  defaultQuoteExpiry,
   normalizeQuotePolicy,
   UUID,
   type QuoteDocument,
@@ -298,6 +299,8 @@ export async function writeQuote(
 ) {
   if ((id && !UUID.test(id)) || (versionId && !UUID.test(versionId)))
     throw new QuoteError("견적과 버전 ID를 확인해 주세요.");
+  if (document && ["create", "save"].includes(action) && !document.header.valid_until)
+    document.header.valid_until = defaultQuoteExpiry(document.header.quotation_date);
   const r = await db.rpc(["sent", "revise"].includes(action) ? "quotation_write_current" : "quotation_write", {
     p_action: action,
     p_quote: id,

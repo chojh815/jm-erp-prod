@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET(_: Request, { params }: { params: { id: string } }) {
   try {
     const actor = await redActor();
-    const readOnly = process.env.RED_QUOTATIONS_READ_ONLY === "1";
+    const readOnly = process.env.RED_QUOTATIONS_READ_ONLY !== "0";
     const [q, v] = await Promise.all([
       db.from("red_quotations").select("*").eq("id", params.id).maybeSingle(),
       db

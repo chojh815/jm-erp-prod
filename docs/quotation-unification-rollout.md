@@ -20,14 +20,14 @@
 1. 적용 직전에 동일한 관리자 계정·필터·기간·환율로 운영 기준값을 읽기 전용으로 저장한다. PO는 상태별 건수와 통화별 수량·합계, 작업지시서는 PO별 건수·수량, 대시보드는 Performance의 바이어별 주문·선적 합계와 Expected Margin·Profitability 합계를 기록한다. 기준값에는 필터와 조회 시각을 남긴다.
 2. 통합 마이그레이션을 적용한다. 이 SQL은 기존 RED 견적을 통합 견적으로 복사하지 않고, RED/Costing 보관 플래그도 자동으로 바꾸지 않는다.
 3. 운영 원본 보관 처리 직전에는 RED 신규 작성을 중단한다. 이전에 확보한 ID 목록의 RED 초안은 기존 Archive 처리로, 연결 없는 Costing 초안은 기존 논리 삭제로 처리한다. 원본 파일과 상세 행은 보존한다.
-4. DB 운영 콘솔에서 확인된 보관 처리 후 'quotation_rollout.red_read_only'를 true로 바꾸고, 앱에는 'RED_QUOTATIONS_READ_ONLY=1'을 설정한다. 이 설정은 기존 RED API의 쓰기 요청도 막는다.
+4. DB 운영 콘솔에서 확인된 보관 처리 후 'quotation_rollout.red_read_only'를 true로 바꾸고, 앱의 기본값은 'RED_QUOTATIONS_READ_ONLY=1'이다. 이 설정은 기존 RED API의 쓰기 요청도 막는다.
 5. 배포 직후 저장한 운영 기준값을 같은 조건으로 다시 조회한다. 차이가 있으면 그 사이 승인된 업무 변경을 확인하고, 설명할 수 없는 차이가 있으면 전환을 중단한 뒤 원인을 확인한다.
-6. 통합 검증에 성공하면 'NEXT_PUBLIC_HIDE_RED_QUOTATIONS=1'을 설정해 메뉴를 숨긴 앱을 배포한다. 기존 RED 주소는 조회 경로로 남는다.
+6. 통합 검증에 성공하면 기본값 'NEXT_PUBLIC_HIDE_RED_QUOTATIONS=1'로 메뉴를 숨긴 앱을 배포한다. 기존 RED 주소는 조회 경로로 남는다.
 
 ## 되돌리기
 
 - 통합 앱에서 문제가 생기면 신규 견적 쓰기를 먼저 중지하고 이전 앱 버전으로 되돌린다. 통합 버전 문서와 신규 원가표 원본, 신규 견적 기록은 그대로 둔다.
-- RED로 다시 작성해야 하면 전환에 사용한 환경 설정을 되돌리고 DB의 'quotation_rollout.red_read_only'를 false로 바꾼다. 확인된 대상의 RED/Costing 보관 플래그만 백업 값으로 복원한다. 통합 견적과 보관 데이터가 더 늘어난 뒤에는 초기 ID를 벗어난 행을 일괄 변경하지 않는다.
+- RED로 다시 작성해야 하면 RED_QUOTATIONS_READ_ONLY와 NEXT_PUBLIC_HIDE_RED_QUOTATIONS를 모두 0으로 설정해 재배포하고 DB의 'quotation_rollout.red_read_only'를 false로 바꾼다. 확인된 대상의 RED/Costing 보관 플래그만 백업 값으로 복원한다. 통합 견적과 보관 데이터가 더 늘어난 뒤에는 초기 ID를 벗어난 행을 일괄 변경하지 않는다.
 - 운영 DB 전체 복원은 점검 후 별도 복원본에서 먼저 검증한다. 다른 업무에 신규 데이터가 유입된 상태에서는 플래그 복원과 필요한 행만 복구하는 방식을 우선한다.
 
 PGlite 테스트에서는 통합 SQL 재실행, 발송·Rev 잠금, 원가표 숨김과 원본 메타데이터 보존, RED 조회 전용 해제, 견적 DB 백업을 별도 인스턴스로 복원하는 흐름을 검증한다. 실제 Supabase Storage 원본의 업로드 및 복원은 테스트 프로젝트에서 확인한다.
