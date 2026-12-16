@@ -197,19 +197,25 @@ export function quoteLayout(d: Quote) {
       });
     }
   }
+  const allSeparate = separate.length > 0 && separate.length === d.lines.length;
+  const commonMold = notes.findIndex((note) =>
+    /^All styles:\s*mou?ld\s+required\.?$/i.test(note),
+  );
+  let moldNote = "";
+  if (allSeparate && commonMold >= 0) {
+    notes.splice(commonMold, 1);
+    moldNote = "Mold required for all styles; one-time mold charge (USD) quoted separately.";
+  } else if (separate.length) {
+    moldNote = "One-time mold charge (USD) quoted separately for " +
+      (allSeparate ? "all styles" : separate.join(", ")) + ".";
+  }
   const remarks = [
     "Payment terms: " +
       (d.payment_terms || "To be confirmed") +
       "     ·     Lead time: " +
       (d.lead_time || "To be confirmed"),
     fees.length ? "One-time mold charge: " + fees.join("; ") : "",
-    separate.length
-      ? "One-time mold charge (USD) quoted separately for " +
-        (separate.length === d.lines.length
-          ? "all styles"
-          : separate.join(", ")) +
-        "."
-      : "",
+    moldNote,
     d.remarks,
     ...notes,
   ].filter(Boolean);

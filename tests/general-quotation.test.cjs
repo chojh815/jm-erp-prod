@@ -988,7 +988,7 @@ test("7 styles x 8 pack options preserve costs internally and do not leak them",
 test("buyer exports align shuffled, sparse packs, with dates and public mold fees only", async () => {
   fixture();
   const d=document();
-  Object.assign(d.header,{payment_terms:"Net 30",lead_time:"45 days",contact:"sales@example.test"});
+  Object.assign(d.header,{valid_until:"2027-05-01",payment_terms:"Net 30",lead_time:"45 days",contact:"sales@example.test"});
   const {braidOptions}=load("src/lib/quotePacks.ts");
   d.lines=Array.from({length:7},(_,i)=>{
     const tiers=braidOptions.map((opt,k)=>({...opt,id:crypto.randomUUID(),offer_price:(50+k+i)/100,ship_from:"PRIVATE_FACTORY"}));
@@ -1002,7 +1002,12 @@ test("buyer exports align shuffled, sparse packs, with dates and public mold fee
   const sh=w.worksheets[0];
   assert.equal(sh.pageSetup.orientation,"landscape");
   assert.equal(sh.pageSetup.fitToWidth,1);
-  assert.ok(sh.getCell("L4").value instanceof Date);
+  for(const address of ["L3","L4","L5","L6"])
+    assert.equal(sh.getCell(address).alignment.horizontal,"left");
+  for(const address of ["L4","L5"]){
+    assert.ok(sh.getCell(address).value instanceof Date);
+    assert.equal(sh.getCell(address).numFmt,"yyyy-mm-dd");
+  }
   assert.equal(sh.getCell("F8").value,"Initial only");
   for(const address of ["A1","A2","A3","C3","A7","A10","D11","A17"]){
     assert.notEqual(sh.getCell(address).fill?.pattern,"solid");
@@ -1086,7 +1091,9 @@ test("legacy descriptions, mold notes and custom pack groups agree in both expor
   for(const text of [html,visible.join("\n")]){
     assert.match(text,/Charm – Fine detail, one-piece/);
     assert.match(text,/Charm – Revised back finish/);
-    assert.match(text,/All styles: Mold required/);
+    assert.ok(text.includes("Mold required for all styles; one-time mold charge (USD) quoted separately."));
+    assert.doesNotMatch(text,/All styles: Mold required/);
+    assert.equal(text.match(/quoted separately/g).length,1);
     assert.equal(text.match(/Mold required/g).length,1);
     assert.match(text,/JC02217: New finish/);
   }
@@ -1095,7 +1102,9 @@ test("legacy descriptions, mold notes and custom pack groups agree in both expor
   d.lines[1].remarks="Mold not required";
   d.lines[2].material="Zinc alloy";
   d.lines[2].spec="12 mm";
-  const section=quoteLayout(rules.commercialQuote(d,"Q",1,"DRAFT")).sections[0];
+  const partial=quoteLayout(rules.commercialQuote(d,"Q",1,"DRAFT"));
+  assert.ok(partial.remarks.includes("One-time mold charge (USD) quoted separately for JC02216."));
+  const section=partial.sections[0];
   assert.deepEqual(section.rows.map(r=>r.cells.at(-1)),["—","—","TBD"]);
   assert.deepEqual(section.rows[2].cells.slice(3,5),["Charm – 12 mm","Zinc alloy"]);
 });

@@ -167,7 +167,7 @@ export async function GET(
       c.font = { name: "Calibri", size, bold, color: { argb: fg } };
       if (bg)
         c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
-      c.alignment = { vertical: "middle", wrapText: true, indent: 1 };
+      c.alignment = { horizontal: "left", vertical: "middle", wrapText: true, indent: 1 };
       if (value instanceof Date) c.numFmt = "yyyy-mm-dd";
       const width = widths.slice(a - 1, b).reduce((x, y) => x + y, 0);
       const lines =
