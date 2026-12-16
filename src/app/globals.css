@@ -80,5 +80,6 @@ input[type="number"] {
 /* base styles using the variables */
 @layer base {
   * { @apply border-border; }
+  html { scroll-padding-top: 4rem; }
   body { @apply bg-background text-foreground; }
 }
