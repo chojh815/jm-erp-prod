@@ -1,5 +1,5 @@
 import { getApiIdentity } from "@/lib/apiIdentity";
-import { menuKeys } from "@/config/menuAccess";
+import { assignableKeys } from "@/config/menuAccess";
 import { getEffectivePermissions } from "@/lib/effectiveAccess";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     !entries.length ||
     entries.some(
       ([k, v]) =>
-        !menuKeys.has(k) || k === "menu.admin.view" || typeof v !== "boolean",
+        !assignableKeys.has(k) || typeof v !== "boolean",
     )
   )
     return bad("메뉴 설정을 확인해 주세요.");

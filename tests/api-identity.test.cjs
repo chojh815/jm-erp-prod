@@ -242,6 +242,22 @@ function visit(pathname, method = "GET", body) {
     }),
   );
 }
+test("Admin pages and APIs reject non-admin roles even with old grants", async () => {
+  const admin = groups.find(g => g.label === "Admin").items;
+  assert.deepEqual(admin.map(m => m.href), ["/users", "/roles", "/admin/users"]);
+  assert.deepEqual(groups.find(g => g.label === "Basic").items.map(m => m.href), ["/companies"]);
+  const paths = [...admin.map(m => m.href), "/api/admin/users", "/api/admin/roles/permissions", "/api/admin/users/list"];
+  for (const role of ["manager", "staff", "viewer", "owner", "admin"]) {
+    fixture(role);
+    rows.v_role_permission_codes = ["users.manage", "roles.manage"].map(permission_code => ({permission_code}));
+    rows.user_permission_overrides = admin.map(m => ({perm_key:key(m.id), allowed:true}));
+    const {permissions} = await getApiIdentity();
+    for (const m of admin) assert.equal(permissions.includes(key(m.id)), role === "admin");
+    for (const path of paths)
+      assert.equal((await visit(path)).status, role === "admin" ? 200 : 403, role + path);
+  }
+});
+
 test("each Finance grant admits its page and own API but no other Finance menu", async () => {
   const finance = groups.find((g) => g.label === "Finance").items;
   const resources = {
@@ -343,7 +359,8 @@ test("admin saves and resets a recipient without touching legacy permissions or 
         body: JSON.stringify({ user_id: "recipient", changes }),
       }),
     );
-  assert.equal((await patch({ [key("admin")]: "allow" })).status, 400);
+  for (const id of ["users", "roles", "admin"])
+    assert.equal((await patch({ [key(id)]: "allow" })).status, 400);
   assert.equal(
     (await patch({ [key("banks")]: "deny", [key("receipts")]: "allow" }))
       .status,

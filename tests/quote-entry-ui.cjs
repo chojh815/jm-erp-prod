@@ -129,7 +129,8 @@ test("copy menu preview freezes allowed and denied without changing role", async
   assert.equal(sent.user_id, "B");
   assert.equal(sent.changes["menu.receipts.view"], "allow");
   assert.equal(sent.changes["menu.banks.view"], "deny");
-  assert.equal(sent.changes["menu.admin.view"], undefined);
+  for (const id of ["users", "roles", "admin"])
+    assert.equal(sent.changes["menu." + id + ".view"], undefined);
   assert.equal(sent.role, undefined);
   act(() => app.unmount());
 });

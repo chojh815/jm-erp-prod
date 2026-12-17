@@ -58,6 +58,7 @@ const letters = { view: "", create: "c", edit: "e", delete: "d", export: "x" };
 export function key(id: string, action: Action = "view") {
   return "menu." + id + "." + action;
 }
+export const isAdminMenu = (id: string) => ["users", "roles", "admin"].includes(id);
 export const groups = MENU_SECTIONS.map((section) => ({
   label: section.label,
   items: section.items.map((item) => {
@@ -83,8 +84,10 @@ export const groups = MENU_SECTIONS.map((section) => ({
   }),
 }));
 export const menus = groups.flatMap((g) => g.items);
-export const fields = menus.flatMap((m) => m.fields);
-export const menuKeys = new Set(fields.map((f) => f.code));
+// Keep all keys for Admin and stripping stale grants, but never delegate admin menus.
+export const menuKeys = new Set(menus.flatMap((m) => m.fields.map((f) => f.code)));
+export const fields = menus.filter((m) => !isAdminMenu(m.id)).flatMap((m) => m.fields);
+export const assignableKeys = new Set(fields.map((f) => f.code));
 export const sidebarSections = groups.map((g) => ({
   ...g,
   items: g.items.map((i) => ({ ...i, perm: key(i.id) })),
@@ -93,7 +96,7 @@ export type Rule = { perm_key: string; allowed: boolean };
 export function menuDefaults(legacy: Set<string>) {
   return fields
     .filter(
-      (f) => f.code !== "menu.admin.view" && f.from.some((p) => legacy.has(p)),
+      (f) => f.from.some((p) => legacy.has(p)),
     )
     .map((f) => f.code);
 }
@@ -103,7 +106,7 @@ export function resolveMenus(
 ) {
   const effective = new Set<string>();
   for (const menu of menus) {
-    if (menu.id === "admin") continue;
+    if (isAdminMenu(menu.id)) continue;
     if (!(overrides.get(key(menu.id)) ?? defaults.has(key(menu.id)))) continue;
     for (const f of menu.fields)
       if (overrides.get(f.code) ?? defaults.has(f.code)) effective.add(f.code);

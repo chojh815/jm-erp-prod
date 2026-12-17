@@ -1,4 +1,4 @@
-import { menuKeys } from "@/config/menuAccess";
+import { assignableKeys } from "@/config/menuAccess";
 // src/app/api/admin/users/permission-overrides/route.ts
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
@@ -176,7 +176,7 @@ export async function PATCH(req: Request) {
       !entries.length ||
       entries.some(
         ([k, v]) =>
-          !menuKeys.has(k) || k==="menu.admin.view" ||
+          !assignableKeys.has(k) ||
           !(v === "allow" || v === "deny" || v === "default"),
       )
     )

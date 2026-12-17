@@ -43,13 +43,7 @@ export const MENU_SECTIONS: MenuSection[] = [
   {
     label: "Basic",
     items: [
-      { label: "Users", href: "/users", perm: "users.manage" },
       { label: "Companies", href: "/companies", perm: "companies.manage" },
-      {
-        label: "Roles & Permissions",
-        href: "/roles",
-        perm: "roles.manage",
-      },
     ],
   },
 
@@ -233,8 +227,10 @@ export const MENU_SECTIONS: MenuSection[] = [
   {
     label: "Admin",
     items: [
+      { label: "User Management", href: "/users", perm: "users.manage" },
+      { label: "Roles & Permissions", href: "/roles", perm: "roles.manage" },
       {
-        label: "ERP Users",
+        label: "User Permissions",
         href: "/admin/users",
         perm: "users.manage",
       },

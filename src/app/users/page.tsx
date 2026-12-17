@@ -3,9 +3,7 @@
 import { usePermissions } from "@/components/auth/PermissionsProvider";
 import React from "react";
 import { useRouter } from "next/navigation";
-import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import AppShell from "@/components/layout/AppShell";
-import type { AppRole } from "@/config/menuConfig";
 
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -20,12 +18,6 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 
-/**
- * Users 페이지에서는 "manager" 역할도 사용하지만,
- * AppShell/menuConfig의 AppRole 타입에는 "manager"가 없을 수 있다.
- * => 권한 체크는 RoleOption으로 하고,
- * => AppShell에 넘길 때는 안전하게 manager -> admin으로 매핑한다.
- */
 type RoleOption = "viewer" | "staff" | "manager" | "admin";
 
 type UserRow = {
@@ -45,21 +37,10 @@ function normalizeRole(v: any): RoleOption {
   return "viewer";
 }
 
-// AppShell(AppRole)로 안전하게 변환 (manager는 admin으로 취급)
-function toAppShellRole(r: RoleOption): AppRole {
-  const shell = r === "manager" ? "admin" : r;
-  return shell as AppRole;
-}
-
 export default function UsersPage() {
-  const { role: actorRole } = usePermissions();
+  const { role: actorRole, loading } = usePermissions();
   const readOnly = actorRole !== "admin";
   const router = useRouter();
-  const supabase = React.useMemo(() => createSupabaseBrowserClient(), []);
-
-  const [loading, setLoading] = React.useState(true);
-  const [role, setRole] = React.useState<RoleOption | null>(null);
-
   // 신규 유저 생성 폼
   const [newEmail, setNewEmail] = React.useState("");
   const [newName, setNewName] = React.useState("");
@@ -119,35 +100,14 @@ export default function UsersPage() {
     }
   }
 
-  // ===== 세션 & 권한 체크 + 첫 로딩 =====
   React.useEffect(() => {
-    const init = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session) {
-        router.replace("/login?redirectTo=/users");
-        return;
-      }
-
-      const r = normalizeRole((session.user.user_metadata as any)?.role);
-      setRole(r);
-      setLoading(false);
-
-      // admin / manager만 접근 허용
-      const allowed: RoleOption[] = ["admin", "manager"];
-      if (!allowed.includes(r)) {
-        alert("You do not have permission to manage users.");
-        router.replace("/");
-        return;
-      }
-
-      await loadUsers();
-    };
-
-    init();
-  }, [supabase, router]);
+    if (loading) return;
+    if (readOnly) {
+      router.replace("/home");
+      return;
+    }
+    void loadUsers();
+  }, [loading, readOnly, router]);
 
   const reloadUsers = async () => {
     await loadUsers();
@@ -325,7 +285,7 @@ export default function UsersPage() {
     }
   };
 
-  if (loading || !role) {
+  if (loading || readOnly) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-100">
         <div className="text-sm text-slate-500">Loading...</div>
@@ -333,12 +293,10 @@ export default function UsersPage() {
     );
   }
 
-  const shellRole = toAppShellRole(role);
-
   return (
     <AppShell
-      role={shellRole}
-      title="Users"
+      role="admin"
+      title="User Management"
       description="Admin-managed ERP user accounts."
     >
       <div className="p-4 space-y-6">

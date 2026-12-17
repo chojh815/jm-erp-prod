@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { usePermissions } from "@/components/auth/PermissionsProvider";
-import { groups, titles } from "@/config/menuAccess";
+import { groups, isAdminMenu, titles } from "@/config/menuAccess";
 
 type AppRole = "admin" | "manager" | "staff" | "viewer";
 
@@ -14,7 +14,7 @@ function cx(...xs: Array<string | false | null | undefined>) {
 const labels = new Map(
   groups.flatMap((g) =>
     g.items
-      .filter((m) => m.id !== "admin")
+      .filter((m) => !isAdminMenu(m.id))
       .flatMap((m) =>
         m.fields.map(
           (f) =>

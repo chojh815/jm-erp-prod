@@ -1,4 +1,4 @@
-import { key, pageMenu, type Action } from "./menuAccess";
+import { isAdminMenu, key, pageMenu, type Action } from "./menuAccess";
 
 const routes: Record<string, string> = {
   "after-service": "service",
@@ -60,18 +60,14 @@ export function requirements(
     const id = pageMenu(path);
     if (!id)
       return /^\/[^/]+\/pdf$/.test(path) ? [key("proforma", "export")] : [];
-    if (id === "admin") return ["admin"];
+    if (isAdminMenu(id)) return ["admin"];
     if (/\/(pdf|print)(\/|$)/.test(path) || params.get("autoPdf") === "1")
       return [key(id, "export")];
     return [key(id)];
   }
   const p = path.slice(5).replace(/\/+$/, "");
   if (/^red\/quotation(s|-versions)(\/|$)/.test(p)) return ["admin"];
-  if (p.startsWith("admin/")) {
-    if (p === "admin/users") return read ? [key("users")] : ["admin"];
-    if (p === "admin/roles/permissions" && read) return [key("roles")];
-    return ["admin"];
-  }
+  if (p === "admin" || p.startsWith("admin/")) return ["admin"];
   if (p === "debug-db" || p === "env-check") return ["admin"];
   if (/^shipments\/[^/]+\/(invoice|packing-list)$/.test(p) && read)
     return [key("invoices")];
@@ -154,7 +150,7 @@ export function requirements(
     return [key(id, body?.id ? "edit" : "create")];
   if (p === "production-batches" && method === "POST" && body?.source_id)
     return [key(id, "edit")];
-  if (id === "margin" || id === "roles") return [key(id, "edit")];
+  if (id === "margin") return [key(id, "edit")];
   if (id === "createPo" && p.endsWith("/duplicate")) return [key(id)];
   if (id === "createPo" && p.endsWith("/upload-image")) return [key(id)];
   if (p === "work-sheets/vendor-prices") return [key(id, "edit")];

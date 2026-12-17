@@ -7,7 +7,8 @@ import {
   actions,
   titles,
   resolveMenus,
-  key,
+  assignableKeys,
+  isAdminMenu,
   menuKeys,
 } from "@/config/menuAccess";
 import { Button } from "@/components/ui/button";
@@ -237,8 +238,8 @@ export default function AdminUsersPage() {
         throw Error("원본 권한을 불러올 수 없습니다.");
       const source = new Set(data.effective_permissions);
       const next = new Map<string, OverrideState>();
-      for (const code of menuKeys)
-        if (code !== key("admin") && overrides.get(code) !== source.has(code))
+      for (const code of assignableKeys)
+        if (overrides.get(code) !== source.has(code))
           next.set(code, source.has(code) ? "allow" : "deny");
       setCopiedFrom(data.user.email || data.user.name || "선택한 사용자");
       setLocalState(next);
@@ -329,7 +330,7 @@ export default function AdminUsersPage() {
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-2xl font-semibold">ERP Users</div>
+          <div className="text-2xl font-semibold">User Permissions</div>
           <div className="text-sm text-slate-500">
             사용자를 선택해 메뉴별 권한을 설정하거나 다른 사용자의 권한을 복사하세요.
           </div>
@@ -453,8 +454,7 @@ export default function AdminUsersPage() {
           <div className="p-4">
             <div className="space-y-3 text-sm">
               <p>
-                개인별 허용·차단이 역할보다 우선합니다. 기본을 선택하면 기존 개인 설정과 역할 권한을 따릅니다. ERP Users와
-                사용자·역할 관리는 Admin 전용입니다. 메뉴 조회를 차단하면 해당
+                개인별 허용·차단이 역할보다 우선합니다. 기본을 선택하면 기존 개인 설정과 역할 권한을 따릅니다. ADMIN 메뉴는 Admin 전용입니다. 메뉴 조회를 차단하면 해당
                 메뉴의 다른 작업도 차단됩니다.
               </p>
               {isAdmin && (
@@ -541,7 +541,7 @@ export default function AdminUsersPage() {
                 groups.map((g) => {
                   const items = g.items.filter(
                     (m) =>
-                      m.id !== "admin" &&
+                      !isAdminMenu(m.id) &&
                       [
                         g.label,
                         m.label,
