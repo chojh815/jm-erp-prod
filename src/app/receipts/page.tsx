@@ -114,7 +114,10 @@ function csvEscape(v: unknown) {
 }
 
 function downloadText(filename: string, content: string, mime = "text/csv;charset=utf-8") {
-  const blob = new Blob([content], { type: mime });
+  downloadBlob(filename, new Blob([content], { type: mime }));
+}
+
+function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -426,6 +429,41 @@ export default function ReceiptsPage() {
     window.open(`/receipts/${encodeURIComponent(receiptId)}/pdf`, "_blank", "noopener,noreferrer");
   }, []);
 
+  const [exporting, setExporting] = React.useState(false);
+  async function exportWorkbook(kind: "entry" | "history") {
+    setExporting(true);
+    try {
+      const { receiptWorkbook, historyWorkbook } = await import("./receiptWorkbook");
+      const buyer = buyers.find(b => b.id === buyerId);
+      const bank = banks.find(b => b.id === bankAccountId);
+      const history = kind === "history";
+      const code = buyer?.code || (history ? "ALL" : "BUYER");
+      const book = history
+        ? historyWorkbook(buyer?.company_name || buyer?.code || "All buyers", receipts.length, historyRows())
+        : receiptWorkbook({
+            buyer: [buyer?.company_name, buyer?.code].filter(Boolean).join(" · "),
+            bank: [bank?.account_name, bank?.currency].filter(Boolean).join(" · "),
+            deposit: depositDate, method, reference: referenceNo, note,
+            gross: totalReceived, ourFee: bankFee, buyerFee: buyerBankFee, claim: claimDeduction,
+            net: netReceived, applied: appliedTotal, difference: diff,
+            invoices: unpaid.map(inv => ({
+              id: inv.invoice_id, no: inv.invoice_no, date: shortDate(inv.invoice_date),
+              amount: inv.total_amount, balance: inv.balance, selected: !!selected[inv.invoice_id],
+              applied: toNum(applyAmount[inv.invoice_id]),
+            })),
+          });
+      const bytes = await book.xlsx.writeBuffer();
+      const name = history ? "receipt_history_detail_" : "receipts_";
+      downloadBlob(name + code + "_" + (history ? todayISODate() : depositDate || todayISODate()) + ".xlsx",
+        new Blob([new Uint8Array(bytes)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    } catch (error) {
+      console.error(error);
+      window.alert("Excel 파일을 만들지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const exportExcelCSV = React.useCallback(() => {
     const buyer = buyers.find((b) => b.id === buyerId);
     const bank = banks.find((b) => b.id === bankAccountId);
@@ -466,7 +504,50 @@ export default function ReceiptsPage() {
     downloadText(`receipts_${code}_${depositDate || todayISODate()}.csv`, lines.join("\n"));
   }, [buyers, buyerId, banks, bankAccountId, depositDate, method, referenceNo, note, totalReceived, bankFee, buyerBankFee, claimDeduction, netReceived, appliedTotal, diff, unpaid, selected, applyAmount]);
 
-  const exportReceiptsCSV = React.useCallback(() => {
+  function historyRows() {
+    const rows: (string | number)[][] = [];
+    for (const row of receipts) {
+      const details = Array.isArray(row.details) && row.details.length > 0
+        ? row.details
+        : [{
+            invoice_id: row.invoice_ids?.[0] ?? null,
+            invoice_no: row.invoice_no ?? null,
+            invoice_date: null,
+            invoice_total: 0,
+            applied_amount: toNum(row.applied_total),
+            writeoff_amount: toNum(row.line_writeoff_total),
+            allocated_our_fee: toNum(row.bank_fee_amount),
+            allocated_buyer_fee: toNum(row.buyer_bank_fee_amount),
+            allocated_claim_deduction: toNum(row.claim_deduction_amount),
+            settled_amount: toNum(row.settled_total),
+          }];
+
+      for (const d of details) {
+        rows.push([
+          shortDate(row.deposit_date || row.receipt_date),
+          row.buyer_name || "",
+          row.buyer_code || "",
+          row.method || "",
+          row.reference_no || "",
+          d.invoice_no || "",
+          shortDate(d.invoice_date),
+          round2(toNum(d.invoice_total)),
+          round2(toNum(d.applied_amount)),
+          round2(toNum(d.writeoff_amount)),
+          round2(toNum(d.allocated_our_fee)),
+          round2(toNum(d.allocated_buyer_fee)),
+          round2(toNum(d.allocated_claim_deduction)),
+          round2(toNum(d.settled_amount)),
+          row.note || "",
+          row.created_at || "",
+        ]);
+      }
+    }
+
+    return rows;
+  }
+
+  function exportReceiptsCSV() {
     const buyer = buyers.find((b) => b.id === buyerId);
     const code = buyer?.code ? String(buyer.code) : "ALL";
     const lines: string[] = [];
@@ -489,46 +570,12 @@ export default function ReceiptsPage() {
       "created_at",
     ].map(csvEscape).join(","));
 
-    for (const row of receipts) {
-      const details = Array.isArray(row.details) && row.details.length > 0
-        ? row.details
-        : [{
-            invoice_id: row.invoice_ids?.[0] ?? null,
-            invoice_no: row.invoice_no ?? null,
-            invoice_date: null,
-            invoice_total: 0,
-            applied_amount: toNum(row.applied_total),
-            writeoff_amount: toNum(row.line_writeoff_total),
-            allocated_our_fee: toNum(row.bank_fee_amount),
-            allocated_buyer_fee: toNum(row.buyer_bank_fee_amount),
-            allocated_claim_deduction: toNum(row.claim_deduction_amount),
-            settled_amount: toNum(row.settled_total),
-          }];
-
-      for (const d of details) {
-        lines.push([
-          shortDate(row.deposit_date || row.receipt_date),
-          row.buyer_name || "",
-          row.buyer_code || "",
-          row.method || "",
-          row.reference_no || "",
-          d.invoice_no || "",
-          shortDate(d.invoice_date),
-          fmt2(toNum(d.invoice_total)),
-          fmt2(toNum(d.applied_amount)),
-          fmt2(toNum(d.writeoff_amount)),
-          fmt2(toNum(d.allocated_our_fee)),
-          fmt2(toNum(d.allocated_buyer_fee)),
-          fmt2(toNum(d.allocated_claim_deduction)),
-          fmt2(toNum(d.settled_amount)),
-          row.note || "",
-          row.created_at || "",
-        ].map(csvEscape).join(","));
-      }
+    for (const row of historyRows()) {
+      lines.push(row.map(v => csvEscape(typeof v === "number" ? fmt2(v) : v)).join(","));
     }
 
     downloadText(`receipt_history_detail_${code}_${todayISODate()}.csv`, lines.join("\n"));
-  }, [buyers, buyerId, receipts]);
+  }
 
   const toggleAll = React.useCallback(() => {
     const next: Record<string, boolean> = {};
@@ -729,8 +776,11 @@ export default function ReceiptsPage() {
                   Cancel Edit
                 </Button>
               )}
-              <MenuExport><Button variant="secondary" onClick={exportExcelCSV} disabled={!buyerId}>
-                Export Excel (CSV)
+              <MenuExport><Button type="button" variant="secondary" onClick={() => exportWorkbook("entry")} disabled={!buyerId || unpaidLoading || exporting}>
+                Export Excel
+              </Button></MenuExport>
+              <MenuExport><Button type="button" variant="outline" onClick={exportExcelCSV} disabled={!buyerId || unpaidLoading}>
+                CSV
               </Button></MenuExport>
               <MenuExport><Button
                 variant="secondary"
@@ -932,8 +982,11 @@ export default function ReceiptsPage() {
               <Button variant="secondary" onClick={() => loadReceipts(buyerId)} disabled={receiptsLoading}>
                 Refresh
               </Button>
-              <MenuExport><Button variant="secondary" onClick={exportReceiptsCSV} disabled={receipts.length === 0}>
-                Export History (CSV)
+              <MenuExport><Button type="button" variant="secondary" onClick={() => exportWorkbook("history")} disabled={receiptsLoading || !receipts.length || exporting}>
+                Export History (Excel)
+              </Button></MenuExport>
+              <MenuExport><Button type="button" variant="outline" onClick={exportReceiptsCSV} disabled={receiptsLoading || !receipts.length}>
+                CSV
               </Button></MenuExport>
             </div>
           </CardHeader>
