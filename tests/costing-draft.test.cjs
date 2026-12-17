@@ -12,7 +12,7 @@ test("both New buttons navigate without creating headers", () => {
 });
 
 // Run the editor handlers with in-memory hooks and a recording Supabase client.
-function draft() {
+function draft(id = "draft") {
   const calls = [], state = [], routes = [];
   let index, confirm = true;
   const hooks = {
@@ -24,10 +24,16 @@ function draft() {
     useRef: value => hooks.useState({ current: value })[0],
     useMemo: fn => fn(),
     useEffect() {},
+    useTransition: () => [false, fn => fn()],
   };
   const db = {
     from(table) {
       if (table === "companies") return { select() { return this; }, eq() { return this; }, order: () => ({ data: [] }) };
+      if (id !== "draft") return {
+        select() { return this; }, eq() { return this; }, data: [],
+        maybeSingle: () => ({ data: { id, style_no: "ABC" } }),
+        order: () => ({ data: [] }),
+      };
       return { insert: row => { calls.push([table, row]); return {}; } };
     },
     storage: { from: () => ({
@@ -41,7 +47,7 @@ function draft() {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
   } }).outputText;
   const exports = {};
-  const router = { back: () => routes.push("back"), replace: url => routes.push(url) };
+  const router = { push: url => routes.push(url), back: () => routes.push("back"), replace: url => routes.push(url) };
   const load = name => name === "react" ? hooks : name === "next/navigation" ? { useRouter: () => router }
     : name.endsWith("supabaseClient") ? { createSupabaseBrowserClient: () => db }
     : name === "react/jsx-runtime" ? require(name) : new Proxy({}, {get: () => "div"});
@@ -50,7 +56,7 @@ function draft() {
   new Function("exports", "require", "window", "document", code)(exports, load, {confirm: () => confirm}, document);
   function render() {
     index = 0;
-    const tree = exports.CostingEditor({ id: "draft" });
+    const tree = exports.CostingEditor({ id, resetDraft: () => { state.length = 0; } });
     const nodes = [];
     function visit(el) {
       if (Array.isArray(el)) return el.forEach(visit);
@@ -62,8 +68,8 @@ function draft() {
   return { calls, routes, render, confirm: v => { confirm = v; }, hooks };
 }
 
-test("Back and cancelled Save leave no records; confirmed Save writes one header and photos", async () => {
-  const d = draft();
+async function mount(id) {
+  const d = draft(id);
   const effects = [];
   d.hooks.useEffect = fn => effects.push(fn);
   d.render();
@@ -72,6 +78,48 @@ test("Back and cancelled Save leave no records; confirmed Save writes one header
   const tick = () => new Promise(resolve => setImmediate(resolve));
   await tick();
   const click = label => d.render().find(p => p.children === label && p.onClick).onClick();
+  const style = () => d.render().find(p => p.placeholder === "e.g. JK260001");
+  return { ...d, tick, click, style };
+}
+
+test("Save keeps the entered style and opens its own saved record", async () => {
+  const d = await mount();
+  d.style().onChange({target: {value: "ABC"}});
+  await d.click("Save");
+  assert.equal(d.style().value, "ABC");
+  const header = d.calls[0][1];
+  assert.equal(header.style_no, "ABC");
+  assert.deepEqual(d.routes, ["/costings/" + header.id]);
+});
+
+test("Clear on a saved costing opens a separate draft without writing anything", async () => {
+  const d = await mount("saved-id");
+  assert.equal(d.style().value, "ABC");
+  d.confirm(false);
+  d.click("Clear");
+  assert.deepEqual(d.routes, ["/costings/draft"]);
+  assert.deepEqual(d.calls, []);
+});
+
+test("Clear can be cancelled after edits and resets a draft without saving it", async () => {
+  for (const id of ["draft", "saved-id"]) {
+    const d = await mount(id);
+    d.style().onChange({target: {value: "XYZ"}});
+    d.confirm(false);
+    d.click("Clear");
+    assert.equal(d.style().value, "XYZ");
+    assert.deepEqual(d.routes, []);
+    d.confirm(true);
+    d.click("Clear");
+    if (id === "draft") assert.equal(d.style().value, "");
+    else assert.deepEqual(d.routes, ["/costings/draft"]);
+    assert.deepEqual(d.calls, []);
+  }
+});
+
+test("Back and cancelled Save leave no records; confirmed Save writes one header and photos", async () => {
+  const d = await mount();
+  const { click, tick } = d;
   d.render().find(p => p.type === "file").onChange({target:{files:[new Blob(["photo"])]}});
   await tick();
   d.confirm(false);

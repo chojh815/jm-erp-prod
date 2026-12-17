@@ -130,14 +130,23 @@ function splitCsv(s?: string | null): string[] {
 
 export default function CostingDetailPage() {
   const params = useParams<{ id: string }>();
-  return <CostingEditor key={params.id} id={params.id} />;
+  const [draftVersion, setDraftVersion] = React.useState(0);
+  return (
+    <CostingEditor
+      key={params.id + ":" + draftVersion}
+      id={params.id}
+      resetDraft={() => setDraftVersion(version => version + 1)}
+    />
+  );
 }
 
-function CostingEditor({ id }: { id: string }) {
+function CostingEditor({ id, resetDraft }: { id: string; resetDraft: () => void }) {
   const router = useRouter();
   const isNew = id === "draft";
   const created = React.useRef<{ id: string; style: string } | null>(null);
   const savingNow = React.useRef(false);
+  const edited = React.useRef(false);
+  const [clearing, startClear] = React.useTransition();
   const previews = React.useRef(new Set<string>());
   React.useEffect(() => {
     const urls = previews.current;
@@ -152,14 +161,36 @@ function CostingEditor({ id }: { id: string }) {
 
   const [buyers, setBuyers] = React.useState<BuyerRow[]>([]);
 
-  const [header, setHeader] = React.useState<CostingHeaderRow>(
+  const [header, updateHeader] = React.useState<CostingHeaderRow>(
     isNew ? { id: "", status: "DRAFT", stage: "SAMPLE", currency: "CNY" } : { id }
   );
   const [priceDriver, setPriceDriver] = React.useState<"MARGIN" | "OFFER">("MARGIN");
-  const [materials, setMaterials] = React.useState<MaterialLineRow[]>(isNew
+  const [materials, updateMaterials] = React.useState<MaterialLineRow[]>(isNew
     ? [{ row_index: 1, material_name: "", qty: 1, unit_cost_cny: 0 }] : []);
-  const [operations, setOperations] = React.useState<OperationLineRow[]>(isNew
+  const [operations, updateOperations] = React.useState<OperationLineRow[]>(isNew
     ? [{ row_index: 1, operation_name: "", qty: 1, unit_cost_cny: 0 }] : []);
+
+  // Loading a record and recalculating prices are not manual edits.
+  function trackEdit<T>(update: React.Dispatch<React.SetStateAction<T>>) {
+    return (change: React.SetStateAction<T>) => {
+      edited.current = true;
+      update(change);
+    };
+  }
+  const setHeader = trackEdit(updateHeader);
+  const setMaterials = trackEdit(updateMaterials);
+  const setOperations = trackEdit(updateOperations);
+
+  function clearCosting() {
+    if (loading || savingNow.current || imgBusy || clearing) return;
+    if ((edited.current || images.some(image => image.pending) || created.current) &&
+        !window.confirm("저장하지 않은 변경 사항을 버리고 새 제품을 입력할까요? 저장된 원가표는 그대로 유지됩니다.")) return;
+    // Remount even when already at /draft so pending photos and retry IDs are released.
+    startClear(() => {
+      if (isNew) resetDraft();
+      else router.push("/costings/draft");
+    });
+  }
 
   // Images (max 3)
   // Supabase Storage bucket name (case-sensitive)
@@ -213,7 +244,7 @@ React.useEffect(() => {
     if (nextOffer > 0) {
       const rounded = round4(nextOffer);
       if (Math.abs(rounded - offer) > 1e-6) {
-        setHeader((h) => ({ ...h, offer_usd: rounded }));
+        updateHeader((h) => ({ ...h, offer_usd: rounded }));
       }
     }
     return;
@@ -225,7 +256,7 @@ React.useEffect(() => {
     const clamped = Math.max(0, Math.min(99.99, nextMargin));
     const rounded = round2(clamped);
     if (Math.abs(rounded - margin) > 1e-6) {
-      setHeader((h) => ({ ...h, target_margin_pct: rounded }));
+      updateHeader((h) => ({ ...h, target_margin_pct: rounded }));
     }
   }
 }, [priceDriver, header.offer_usd, header.target_margin_pct, totalUsd]);
@@ -273,7 +304,7 @@ React.useEffect(() => {
       };
       // Default base currency is CNY for costing input (as requested)
       if (!nextHeader.currency) nextHeader.currency = "CNY";
-      setHeader(nextHeader);
+      updateHeader(nextHeader);
 
       // Lines: try common fk names (costing_id/header_id)
       const { data: m1, error: mErr } = await supabase
@@ -318,8 +349,8 @@ const { data: o1, error: oErr } = await supabase
 }));
 const ops: OperationLineRow[] = sortLinesSafe(opsRaw);
 
-setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, unit_cost_cny: 0 }]);
-      setOperations(ops.length ? ops : [{ row_index: 1, operation_name: "", qty: 1, unit_cost_cny: 0 }]);
+updateMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, unit_cost_cny: 0 }]);
+      updateOperations(ops.length ? ops : [{ row_index: 1, operation_name: "", qty: 1, unit_cost_cny: 0 }]);
 
       // Images (max 3)
       const { data: imgRows, error: imgErr } = await supabase
@@ -337,6 +368,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
         is_primary: !!r.is_primary,
         created_at: r.created_at ?? null,
       })));
+      edited.current = false;
 
     } catch (e: any) {
       setError(e?.message ?? String(e));
@@ -363,7 +395,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
   }
 
   async function saveAll() {
-    if (savingNow.current || imgBusy || loading) return;
+    if (savingNow.current || imgBusy || loading || clearing) return;
     if (!window.confirm(isNew ? "Save this new costing?" : "Do you want to save this costing? Existing material and operation lines will be overwritten.")) return;
     savingNow.current = true;
     let openingSavedRecord = false;
@@ -773,7 +805,12 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
             {!isNew && <Button variant="outline" onClick={() => loadAll()} disabled={loading || saving}>
               Refresh
             </Button>}
-            <Button onClick={() => saveAll()} disabled={loading || saving || imgBusy}>
+            <Button type="button" variant="outline" onClick={clearCosting}
+              title="저장된 원가표는 유지하고 새 제품 입력"
+              disabled={loading || saving || imgBusy || clearing}>
+              Clear
+            </Button>
+            <Button onClick={() => saveAll()} disabled={loading || saving || imgBusy || clearing}>
               {saving ? "Saving..." : "Save"}
             </Button>
           </div>
@@ -814,6 +851,7 @@ setMaterials(mats.length ? mats : [{ row_index: 1, material_name: "", qty: 1, un
               <Input
                 value={header.style_no ?? ""}
                 onChange={(e) => setHeader((h) => ({ ...h, style_no: e.target.value }))}
+                autoFocus={isNew}
                 placeholder="e.g. JK260001"
               />
             </div>
