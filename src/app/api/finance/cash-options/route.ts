@@ -6,6 +6,7 @@ export async function GET() {
     .from("cash_accounts")
     .select("id,account_code,account_name,currency,account_type,is_active")
     .eq("is_active", true)
+    .eq("is_deleted", false)
     .order("account_name");
   if (error)
     return NextResponse.json(

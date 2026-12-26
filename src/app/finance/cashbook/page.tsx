@@ -1,5 +1,7 @@
 'use client'
 import MenuExport from "@/components/auth/MenuExport";
+import { usePermissions } from '@/components/auth/PermissionsProvider'
+import { key } from '@/config/menuAccess'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cashbookRows, dailyCashbook, emptyCashbookFilter, fetchCashbookRows, positiveAmount, transferAmounts } from '@/lib/cashbook'
@@ -11,6 +13,7 @@ type OutputLang = 'ko' | 'en' | 'zh'
 type PurposeGroup = 'Revenue' | 'Direct Cost' | 'Overhead' | 'Financial Cost' | 'Tax' | 'Owner / Equity' | 'Other'
 
 type CashAccount = {
+  bank_account_id?: string | null
   account_id?: string
   id?: string
   account_code: string
@@ -32,6 +35,7 @@ type CashAccount = {
 }
 
 type AccountForm = {
+  bank_account_id: string
   account_code: string
   account_name: string
   account_type: 'CASH' | 'BANK'
@@ -78,6 +82,7 @@ const compactBtn =
   'rounded-md border border-gray-300 px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50'
 
 const emptyAccountForm: AccountForm = {
+  bank_account_id: '',
   account_code: '',
   account_name: '',
   account_type: 'BANK',
@@ -327,7 +332,24 @@ function purposeExcelLabel(code: string | null | undefined, lang: OutputLang) {
   return purposeOutputLabels[lang][code] || purposeLabel(code)
 }
 
+type BankOption = {
+  id: string
+  account_name: string
+  bank_name: string | null
+  site_code: string | null
+  account_no_masked: string | null
+  account_holder_name: string | null
+  swift_code: string | null
+  currency: Currency
+  opening_balance: number | null
+}
+
 export default function CashbookPage() {
+  const { has } = usePermissions()
+  const canReadBanks = has(key('banks'))
+  const [banks, setBanks] = useState<BankOption[]>([])
+  const [bankError, setBankError] = useState('')
+  const [showArchived, setShowArchived] = useState(false)
   const today = reportDate()
 
   const [accounts, setAccounts] = useState<CashAccount[]>([])
@@ -377,14 +399,14 @@ export default function CashbookPage() {
 
   const totalsByCurrency = useMemo(() => {
     const map = new Map<Currency, number>()
-    for (const row of accounts) {
+    for (const row of activeAccounts) {
       map.set(row.currency, (map.get(row.currency) || 0) + Number(row.current_balance || 0))
     }
     return (['USD', 'KRW', 'CNY', 'VND'] as Currency[]).map((currency) => ({
       currency,
       total: map.get(currency) || 0,
     }))
-  }, [accounts])
+  }, [activeAccounts])
 
   const visibleRows = useMemo(() => cashbookRows(rows, activeAccounts, filters), [rows, activeAccounts, filters])
   const scopedAccounts = activeAccounts.filter(row =>
@@ -397,7 +419,31 @@ export default function CashbookPage() {
     return [{ currency, total: matching.reduce((sum, row) => sum + Number(row.current_balance || 0), 0), accounts: matching }]
   })
   const canExport = !loading && !loadError && !!reportDay
-  const missingNumbers = activeAccounts.filter(row => row.account_type === 'BANK' && !row.account_no?.trim()).length
+  const unlinked = activeAccounts.filter(row => row.account_type === 'BANK' && !row.bank_account_id)
+  const archived = accounts.filter(row => row.account_type === 'BANK' && row.is_active === false)
+  const bankMode = accountForm.account_type === 'BANK'
+  const editing = accounts.find(row => accountId(row) === editingAccountId)
+  const linked = Boolean(accountForm.bank_account_id)
+  const assigned = new Set(accounts.map(row => row.bank_account_id).filter(Boolean))
+  const bankOptions = banks.filter(bank =>
+    bank.id === accountForm.bank_account_id ||
+    (!assigned.has(bank.id) && (!editing || editing.currency === bank.currency))
+  )
+
+  useEffect(() => {
+    if (!showAccountSetup || !canReadBanks) return
+    const controller = new AbortController()
+    setBankError('')
+    fetch('/api/bank-accounts/list?active_only=1', { cache: 'no-store', signal: controller.signal })
+      .then(async res => {
+        const json = await res.json()
+        if (!res.ok || !json.success || !Array.isArray(json.items)) throw new Error('Unable to load Bank Accounts.')
+        if (!controller.signal.aborted) setBanks(json.items.filter((row: BankOption) =>
+          ['USD', 'KRW', 'CNY', 'VND'].includes(row.currency)))
+      })
+      .catch(error => { if (!controller.signal.aborted) setBankError(error.message) })
+    return () => controller.abort()
+  }, [showAccountSetup, canReadBanks, accounts])
 
   const refreshAll = useCallback(async () => {
     request.current?.abort()
@@ -408,7 +454,7 @@ export default function CashbookPage() {
     setLoadError('')
     try {
       const [newAccounts, newRows] = await Promise.all([
-        fetch('/api/finance/cash-accounts?active_only=true', { cache: 'no-store', signal }).then(async res => {
+        fetch('/api/finance/cash-accounts?include_archived=true', { cache: 'no-store', signal }).then(async res => {
           const json = await res.json()
           if (!res.ok || !json.ok || !Array.isArray(json.items)) throw new Error(json.error || 'Failed to load accounts')
           return json.items
@@ -506,6 +552,7 @@ export default function CashbookPage() {
   function editAccount(row: CashAccount) {
     setEditingAccountId(accountId(row))
     setAccountForm({
+      bank_account_id: row.bank_account_id || '',
       account_code: row.account_code || '',
       account_name: row.account_name || '',
       account_type: row.account_type || 'BANK',
@@ -526,8 +573,68 @@ export default function CashbookPage() {
     setAccountMessage('')
   }
 
+  function selectBank(id: string) {
+    const bank = banks.find(row => row.id === id)
+    if (!bank) {
+      if (editing) editAccount(editing)
+      else resetAccountForm()
+      return
+    }
+    setAccountForm({
+      ...accountForm,
+      bank_account_id: bank.id,
+      account_code: editing?.account_code || 'BANK-' + bank.currency + '-' + bank.id.slice(0, 8).toUpperCase(),
+      account_name: bank.account_name,
+      bank_name: bank.bank_name || '',
+      account_no: bank.account_no_masked || '',
+      account_holder_name: bank.account_holder_name || '',
+      swift_code: bank.swift_code || '',
+      currency: bank.currency,
+      opening_balance: String(bank.opening_balance ?? 0),
+      opening_balance_date: '',
+    })
+    setAccountMessage('')
+  }
+
+  async function changeArchive(row: CashAccount) {
+    const restore = row.is_active === false
+    if (!restore && !window.confirm('Archive ' + row.account_code + ' in Cashbook? You can restore it later.')) return
+    setSavingAccount(true)
+    setAccountMessage('')
+    try {
+      const id = accountId(row)
+      const res = await fetch('/api/finance/cash-accounts/' + id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(restore ? { restore: true } : { archive: true }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.ok) throw new Error(json.error || 'Unable to update account status.')
+      if (editingAccountId === id) resetAccountForm()
+      if (id === filterAccount || id === filters.account) {
+        setFilterAccount('')
+        setFilters({ ...filters, account: '' })
+      }
+      if ([account, fromAccount, toAccount].includes(id)) resetForm()
+      setAccountMessage(restore ? 'Account restored.' : 'Account archived.')
+      await refreshAll()
+    } catch (error) {
+      setAccountMessage(error instanceof Error ? error.message : 'Unable to update account status.')
+    } finally {
+      setSavingAccount(false)
+    }
+  }
+
   async function saveAccount() {
     setAccountMessage('')
+    if (bankMode && !linked) {
+      setAccountMessage('Select a bank account to link.')
+      return
+    }
+    if (linked && accountForm.opening_balance_date && !accountForm.opening_balance.trim()) {
+      setAccountMessage('Enter the balance at the start of the selected date.')
+      return
+    }
     if (!accountForm.account_code.trim()) {
       setAccountMessage('Account code is required')
       return
@@ -542,7 +649,7 @@ export default function CashbookPage() {
       return
     }
     const number = accountForm.account_no.replace(/[\s-]/g, '')
-    if (accountForm.account_type === 'BANK' && number && activeAccounts.some(row =>
+    if (bankMode && number && !/[*xX•]/.test(number) && activeAccounts.some(row =>
       accountId(row) !== editingAccountId &&
       row.account_type === 'BANK' &&
       row.currency === accountForm.currency &&
@@ -552,6 +659,8 @@ export default function CashbookPage() {
       setAccountMessage('This bank account and currency already exist. Check the account list.')
       return
     }
+    if (editing && linked && !editing.bank_account_id &&
+        !window.confirm('Link ' + editing.account_code + ' to ' + accountForm.account_name + '? Confirm the bank, currency and account number.')) return
     setSavingAccount(true)
     try {
       const url = editingAccountId ? `/api/finance/cash-accounts/${editingAccountId}` : '/api/finance/cash-accounts'
@@ -1081,10 +1190,10 @@ export default function CashbookPage() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold">Account Setup</h2>
-          {missingNumbers > 0 && (
-            <p className="mt-1 text-xs text-amber-700">{missingNumbers} bank accounts have no account number. Check before sharing bank details.</p>
+          {unlinked.length > 0 && (
+            <p className="mt-1 text-xs text-amber-700">{unlinked.length} unlinked bank accounts. Verify each account before linking or archiving.</p>
           )}
-            <p className="mt-0.5 text-xs text-gray-500">Occasional setup for account names, account numbers, and buyer-facing bank details.</p>
+            <p className="mt-0.5 text-xs text-gray-500">Link a bank from Bank Accounts or register cash on hand.</p>
           </div>
           <div className="flex gap-2">
             {showAccountSetup ? (
@@ -1100,25 +1209,50 @@ export default function CashbookPage() {
 
         {showAccountSetup ? (
           <>
+        {bankMode && (
+          <div className="rounded-md bg-slate-50 p-3">
+            <label className="mb-1 block text-xs font-medium" htmlFor="bank-source">Bank Accounts</label>
+            {editing?.bank_account_id ? (
+              <div className="text-xs">Linked to {editing.account_name}. Edit bank details in Bank Accounts.</div>
+            ) : !canReadBanks ? (
+              <p className="text-xs">Bank Accounts view permission is required to select an account.</p>
+            ) : (
+              <select id="bank-source" className={inputCls} value={accountForm.bank_account_id}
+                onChange={event => selectBank(event.target.value)}>
+                <option value="">Select an active bank account</option>
+                {bankOptions.map(bank => (
+                  <option key={bank.id} value={bank.id}>
+                    {[bank.site_code, bank.currency, bank.bank_name, bank.account_name, bank.account_no_masked].filter(Boolean).join(' / ')}
+                  </option>
+                ))}
+              </select>
+            )}
+            {bankError && <p role="alert" className="text-xs text-red-600">{bankError}</p>}
+            {canReadBanks && !editing?.bank_account_id && !bankError && !bankOptions.length && (
+              <p className="text-xs text-gray-600">No available bank accounts for this selection. Check the currency and existing links.</p>
+            )}
+            <p className="mt-2 text-xs text-gray-600">Opening follows Bank Accounts. For a different start balance, enter a date and the balance at the start of that day.</p>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-6">
           <div>
             <label className="mb-1 block text-xs font-medium">Code</label>
-            <input className={inputCls} value={accountForm.account_code} onChange={(e) => setAccountForm({ ...accountForm, account_code: e.target.value })} placeholder="KRW-BANK" />
+            <input className={inputCls} readOnly={!!editingAccountId} value={accountForm.account_code} onChange={(e) => setAccountForm({ ...accountForm, account_code: e.target.value })} placeholder="Account code" />
           </div>
           <div className="md:col-span-2">
             <label className="mb-1 block text-xs font-medium">Account Name</label>
-            <input className={inputCls} value={accountForm.account_name} onChange={(e) => setAccountForm({ ...accountForm, account_name: e.target.value })} placeholder="Main KRW Bank" />
+            <input className={inputCls} readOnly={bankMode} value={accountForm.account_name} onChange={(e) => setAccountForm({ ...accountForm, account_name: e.target.value })} placeholder="Account name" />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium">Type</label>
-            <select className={inputCls} value={accountForm.account_type} onChange={(e) => setAccountForm({ ...accountForm, account_type: e.target.value as 'CASH' | 'BANK' })}>
+            <select className={inputCls} disabled={!!editingAccountId} value={accountForm.account_type} onChange={e => setAccountForm({ ...emptyAccountForm, account_type: e.target.value as 'CASH' | 'BANK' })}>
               <option value="BANK">BANK</option>
               <option value="CASH">CASH</option>
             </select>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium">Currency</label>
-            <select className={inputCls} value={accountForm.currency} onChange={(e) => setAccountForm({ ...accountForm, currency: e.target.value as Currency })}>
+            <select className={inputCls} disabled={bankMode} value={accountForm.currency} onChange={(e) => setAccountForm({ ...accountForm, currency: e.target.value as Currency })}>
               <option value="USD">USD</option>
               <option value="KRW">KRW</option>
               <option value="CNY">CNY</option>
@@ -1127,7 +1261,7 @@ export default function CashbookPage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium">Active</label>
-            <select className={inputCls} value={accountForm.is_active ? 'Y' : 'N'} onChange={(e) => setAccountForm({ ...accountForm, is_active: e.target.value === 'Y' })}>
+            <select className={inputCls} disabled={bankMode} value={accountForm.is_active ? 'Y' : 'N'} onChange={(e) => setAccountForm({ ...accountForm, is_active: e.target.value === 'Y' })}>
               <option value="Y">Active</option>
               <option value="N">Inactive</option>
             </select>
@@ -1137,22 +1271,27 @@ export default function CashbookPage() {
         <div className="grid grid-cols-1 gap-3 md:grid-cols-6">
           <div>
             <label className="mb-1 block text-xs font-medium">Bank Name</label>
-            <input className={inputCls} value={accountForm.bank_name} onChange={(e) => setAccountForm({ ...accountForm, bank_name: e.target.value })} placeholder="Bank" />
+            <input className={inputCls} readOnly={bankMode} value={accountForm.bank_name} onChange={(e) => setAccountForm({ ...accountForm, bank_name: e.target.value })} placeholder="Bank" />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium">Account No</label>
-            <input className={inputCls} value={accountForm.account_no} onChange={(e) => setAccountForm({ ...accountForm, account_no: e.target.value })} placeholder="Optional" />
+            <input className={inputCls} readOnly={bankMode} value={accountForm.account_no} onChange={(e) => setAccountForm({ ...accountForm, account_no: e.target.value })} placeholder="Optional" />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium">Opening</label>
-            <input className={inputCls} value={accountForm.opening_balance} onChange={(e) => setAccountForm({ ...accountForm, opening_balance: e.target.value })} placeholder="0" />
+            <input className={inputCls} readOnly={bankMode && !accountForm.opening_balance_date} value={accountForm.opening_balance} onChange={(e) => setAccountForm({ ...accountForm, opening_balance: e.target.value })} placeholder="0" />
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-6">
           <div>
             <label className="mb-1 block text-xs font-medium">Opening Date (start of day)</label>
-            <input type="date" className={inputCls} value={accountForm.opening_balance_date} onChange={(e) => setAccountForm({ ...accountForm, opening_balance_date: e.target.value })} />
+            <input type="date" className={inputCls} value={accountForm.opening_balance_date} onChange={e => {
+              const date = e.target.value
+              const bank = banks.find(row => row.id === accountForm.bank_account_id)
+              setAccountForm({ ...accountForm, opening_balance_date: date,
+                opening_balance: !date && bank ? String(bank.opening_balance ?? 0) : accountForm.opening_balance })
+            }} />
           </div>
           <div className="md:col-span-3">
             <label className="mb-1 block text-xs font-medium">Remarks</label>
@@ -1176,11 +1315,11 @@ export default function CashbookPage() {
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-medium">Holder Name</label>
-                <input className={inputCls} value={accountForm.account_holder_name} onChange={(e) => setAccountForm({ ...accountForm, account_holder_name: e.target.value })} placeholder="Beneficiary" />
+                <input className={inputCls} readOnly={bankMode} value={accountForm.account_holder_name} onChange={(e) => setAccountForm({ ...accountForm, account_holder_name: e.target.value })} placeholder="Beneficiary" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium">SWIFT Code</label>
-                <input className={inputCls} value={accountForm.swift_code} onChange={(e) => setAccountForm({ ...accountForm, swift_code: e.target.value })} placeholder="SWIFT/BIC" />
+                <input className={inputCls} readOnly={bankMode} value={accountForm.swift_code} onChange={(e) => setAccountForm({ ...accountForm, swift_code: e.target.value })} placeholder="SWIFT/BIC" />
               </div>
               <div className="md:col-span-2">
                 <label className="mb-1 block text-xs font-medium">Bank Address</label>
@@ -1200,7 +1339,7 @@ export default function CashbookPage() {
 
         <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-7">
           <div className="rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600 md:col-span-4">
-            {editingAccountId ? 'Editing selected account. Changes affect future account labels and selections.' : 'Create a new cash or bank account, then use it immediately in Quick Entry.'}
+            {bankMode ? 'One Cashbook link per bank account. Archive unused accounts with no transactions and zero balance.' : 'Register cash on hand for an office or factory.'}
           </div>
           <button onClick={resetAccountForm} className={compactBtn}>
             Reset
@@ -1208,12 +1347,17 @@ export default function CashbookPage() {
           <MenuExport><button onClick={exportSelectedBankDetailPdf} className={compactBtn}>
             Bank PDF
           </button></MenuExport>
-          <button onClick={saveAccount} disabled={savingAccount} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700 disabled:opacity-50">
-            {savingAccount ? 'Saving...' : editingAccountId ? 'Update Account' : 'Save Account'}
+          <button onClick={saveAccount} disabled={savingAccount || (bankMode && !linked)} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700 disabled:opacity-50">
+            {savingAccount ? 'Saving...' : bankMode && !editing?.bank_account_id ? 'Link Bank' : editingAccountId ? 'Update Account' : 'Save Account'}
           </button>
         </div>
 
         {accountMessage ? <div className="text-xs text-red-600">{accountMessage}</div> : null}
+        {archived.length > 0 && (
+          <button className={compactBtn} onClick={() => setShowArchived(!showArchived)}>
+            {showArchived ? 'Hide' : 'Show'} archived banks ({archived.length})
+          </button>
+        )}
 
         <div className="overflow-x-auto rounded-lg border border-gray-200">
           <table className="min-w-full text-xs">
@@ -1229,29 +1373,41 @@ export default function CashbookPage() {
               </tr>
             </thead>
             <tbody>
-              {activeAccounts.length === 0 ? (
+              {activeAccounts.length === 0 && !showArchived ? (
                 <tr><td className="px-2.5 py-4 text-center text-gray-500" colSpan={7}>No active accounts</td></tr>
-              ) : activeAccounts.map((row) => {
+              ) : (showArchived ? [...activeAccounts, ...archived] : activeAccounts).map((row) => {
                 const id = accountId(row)
                 return (
                   <tr key={id} className="border-b">
                     <td className="px-2.5 py-2 font-semibold">{row.account_code}</td>
                     <td className="px-2.5 py-2">{row.account_name}</td>
-                    <td className="px-2.5 py-2">{row.account_type}</td>
+                    <td className="px-2.5 py-2">{row.account_type}
+                      {row.account_type === 'BANK' && <div className="text-[11px] text-gray-500">
+                        {row.is_active === false ? 'Archived' : row.bank_account_id ? 'Linked' : 'Unlinked'}
+                      </div>}
+                    </td>
                     <td className="px-2.5 py-2">{row.currency}</td>
                     <td className="px-2.5 py-2">
                       <div>{row.bank_name || '-'}</div>
                       <div className="text-[11px] text-gray-500">{row.account_no || '-'}</div>
                     </td>
-                    <td className="px-2.5 py-2 text-right">{fmtMoney(row.current_balance)}</td>
+                    <td className="px-2.5 py-2 text-right">{row.is_active === false ? '—' : fmtMoney(row.current_balance)}</td>
                     <td className="px-2.5 py-2 text-center">
                       <div className="inline-flex gap-2">
-                        <button className="rounded-md border px-2 py-1 text-xs hover:bg-gray-50" onClick={() => editAccount(row)}>
-                          Edit
-                        </button>
-                        <button className="rounded-md border border-red-300 px-2 py-1 text-xs text-red-600 hover:bg-red-50" onClick={() => deleteAccount(id)}>
-                          Delete
-                        </button>
+                        {row.is_active !== false && (
+                          <button className="rounded-md border px-2 py-1 text-xs hover:bg-gray-50" onClick={() => editAccount(row)}>
+                            {row.account_type === 'BANK' && !row.bank_account_id ? 'Link' : 'Edit'}
+                          </button>
+                        )}
+                        {row.account_type === 'BANK' ? (
+                          <button className={compactBtn} disabled={savingAccount} onClick={() => changeArchive(row)}>
+                            {row.is_active === false ? 'Restore' : 'Archive'}
+                          </button>
+                        ) : (
+                          <button className="rounded-md border border-red-300 px-2 py-1 text-xs text-red-600 hover:bg-red-50" onClick={() => deleteAccount(id)}>
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

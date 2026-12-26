@@ -197,6 +197,7 @@ export async function POST(req: NextRequest) {
       .from('cash_accounts')
       .select('id, currency, is_deleted')
       .eq('id', body.account_id)
+      .eq('is_active', true)
       .eq('is_deleted', false)
       .single()
 

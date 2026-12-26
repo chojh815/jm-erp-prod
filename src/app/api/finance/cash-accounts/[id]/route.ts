@@ -25,7 +25,7 @@ export async function GET(_: NextRequest, ctx: { params: Promise<{ id: string }>
 
     let detailResult: any = await supabaseAdmin
       .from('cash_accounts')
-      .select('id, account_no, account_holder_name, swift_code, bank_address, beneficiary_address, bank_detail_note')
+      .select('id, bank_account_id, opening_balance, opening_balance_date, account_no, account_holder_name, swift_code, bank_address, beneficiary_address, bank_detail_note')
       .eq('id', id)
       .single()
 
@@ -53,7 +53,20 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     const { id } = await ctx.params
     const body = await req.json()
 
+    if (body.archive === true || body.restore === true) {
+      const { data, error } = await supabaseAdmin
+        .from('cash_accounts')
+        .update({ is_active: body.restore === true })
+        .eq('id', id)
+        .eq('account_type', 'BANK')
+        .eq('is_deleted', false)
+        .select('id, is_active')
+        .single()
+      if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 409 })
+      return NextResponse.json({ ok: true, item: data })
+    }
     const payload = {
+      ...(body.bank_account_id ? { bank_account_id: body.bank_account_id } : {}),
       account_code: body.account_code?.trim()?.toUpperCase(),
       account_name: body.account_name?.trim(),
       account_type: body.account_type,
@@ -96,7 +109,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
       .select('*')
       .single()
 
-    if (result.error && hasMissingBankDetailColumn(result.error)) {
+    if (result.error && !body.bank_account_id && hasMissingBankDetailColumn(result.error)) {
       result = await supabaseAdmin
         .from('cash_accounts')
         .update(legacyPayload)
@@ -107,6 +120,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     }
 
     const { data, error } = result
+    if (error?.code === '23505') return NextResponse.json({ ok: false, error: 'This bank is already linked or the account code is in use.' }, { status: 409 })
+    if (error?.code === 'P0001') return NextResponse.json({ ok: false, error: error.message }, { status: 409 })
     if (error) throw error
     return NextResponse.json({ ok: true, item: data })
   } catch (error: any) {
@@ -125,7 +140,10 @@ export async function DELETE(_: NextRequest, ctx: { params: Promise<{ id: string
       .from('cash_accounts')
       .update({ is_deleted: true, is_active: false })
       .eq('id', id)
+      .eq('account_type', 'CASH')
       .eq('is_deleted', false)
+      .select('id')
+      .single()
 
     if (error) throw error
     return NextResponse.json({ ok: true })
