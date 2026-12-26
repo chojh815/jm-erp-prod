@@ -1,7 +1,8 @@
 'use client'
 import MenuExport from "@/components/auth/MenuExport";
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { cashbookRows, dailyCashbook, emptyCashbookFilter, fetchCashbookRows, positiveAmount, transferAmounts } from '@/lib/cashbook'
 
 type Currency = 'USD' | 'KRW' | 'CNY' | 'VND'
 type EntryMode = 'DEPOSIT' | 'WITHDRAW' | 'TRANSFER' | 'FX' | 'ADJUST'
@@ -49,6 +50,8 @@ type AccountForm = {
 }
 
 type LedgerRow = {
+  account_id?: string
+  memo?: string | null
   id: string
   tx_date: string
   account_code: string
@@ -251,7 +254,8 @@ function fmtMoney(value: number | null | undefined) {
 }
 
 function reportDate() {
-  return new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -324,11 +328,16 @@ function purposeExcelLabel(code: string | null | undefined, lang: OutputLang) {
 }
 
 export default function CashbookPage() {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = reportDate()
 
   const [accounts, setAccounts] = useState<CashAccount[]>([])
   const [rows, setRows] = useState<LedgerRow[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const request = useRef<AbortController | null>(null)
+  const [reportDay, setReportDay] = useState(today)
+  const [page, setPage] = useState(0)
+  const pageSize = 100
   const [saving, setSaving] = useState(false)
   const [deletingRowId, setDeletingRowId] = useState('')
   const [savingAccount, setSavingAccount] = useState(false)
@@ -349,6 +358,7 @@ export default function CashbookPage() {
   const [counterpartyName, setCounterpartyName] = useState('')
   const [memo, setMemo] = useState('')
 
+  const [filters, setFilters] = useState(emptyCashbookFilter)
   const [filterAccount, setFilterAccount] = useState('')
   const [filterCurrency, setFilterCurrency] = useState('')
   const [filterPurpose, setFilterPurpose] = useState('')
@@ -376,41 +386,54 @@ export default function CashbookPage() {
     }))
   }, [accounts])
 
-  const visibleRows = useMemo(() => {
-    if (!filterPurpose) return rows
-    return rows.filter((row) => row.purpose_code === filterPurpose)
-  }, [filterPurpose, rows])
+  const visibleRows = useMemo(() => cashbookRows(rows, activeAccounts, filters), [rows, activeAccounts, filters])
+  const scopedAccounts = activeAccounts.filter(row =>
+    (!filters.account || accountId(row) === filters.account) &&
+    (!filters.currency || row.currency === filters.currency)
+  )
+  const scopedTotals = totalsByCurrency.flatMap(({ currency }) => {
+    const matching = scopedAccounts.filter(row => row.currency === currency)
+    if (!matching.length) return []
+    return [{ currency, total: matching.reduce((sum, row) => sum + Number(row.current_balance || 0), 0), accounts: matching }]
+  })
+  const canExport = !loading && !loadError && !!reportDay
+  const missingNumbers = activeAccounts.filter(row => row.account_type === 'BANK' && !row.account_no?.trim()).length
 
-  async function loadAccounts() {
-    const res = await fetch('/api/finance/cash-accounts?active_only=true', { cache: 'no-store' })
-    const json = await res.json()
-    if (!res.ok || !json.ok) throw new Error(json.error || 'Failed to load accounts')
-    setAccounts(json.items || [])
-  }
-
-  async function loadLedger() {
+  const refreshAll = useCallback(async () => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
     setLoading(true)
-    setMessage('')
+    setLoadError('')
     try {
-      const params = new URLSearchParams()
-      if (filterAccount) params.set('account_id', filterAccount)
-      if (filterCurrency) params.set('currency', filterCurrency)
-      if (filterQ.trim()) params.set('q', filterQ.trim())
-      params.set('limit', '500')
-
-      const res = await fetch(`/api/finance/cash-ledger?${params.toString()}`, { cache: 'no-store' })
-      const json = await res.json()
-      if (!res.ok || !json.ok) throw new Error(json.error || 'Failed to load ledger')
-      setRows(json.items || [])
-    } catch (e: any) {
-      setMessage(e?.message || 'Failed to load ledger')
+      const [newAccounts, newRows] = await Promise.all([
+        fetch('/api/finance/cash-accounts?active_only=true', { cache: 'no-store', signal }).then(async res => {
+          const json = await res.json()
+          if (!res.ok || !json.ok || !Array.isArray(json.items)) throw new Error(json.error || 'Failed to load accounts')
+          return json.items
+        }),
+        fetchCashbookRows<LedgerRow>(signal),
+      ])
+      if (signal.aborted) return
+      setAccounts(newAccounts)
+      setRows(newRows)
+      setPage(0)
+    } catch (error) {
+      if (!signal.aborted) setLoadError(error instanceof Error ? error.message : 'Failed to load cashbook')
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
-  }
+  }, [])
 
-  async function refreshAll() {
-    await Promise.all([loadAccounts(), loadLedger()])
+  function resetFilters() {
+    setFilterAccount('')
+    setFilterCurrency('')
+    setFilterPurpose('')
+    setFilterQ('')
+    setFilters(emptyCashbookFilter)
+    setPage(0)
+    void refreshAll()
   }
 
   async function deleteLedgerRow(row: LedgerRow) {
@@ -453,15 +476,9 @@ export default function CashbookPage() {
   }
 
   useEffect(() => {
-    ;(async () => {
-      try {
-        await refreshAll()
-      } catch (e: any) {
-        setMessage(e?.message || 'Failed to initialize cashbook')
-      }
-    })()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    void refreshAll()
+    return () => request.current?.abort()
+  }, [refreshAll])
 
   function resetForm() {
     setTxDate(today)
@@ -520,6 +537,21 @@ export default function CashbookPage() {
       return
     }
 
+    if (!Number.isFinite(Number(accountForm.opening_balance))) {
+      setAccountMessage('Enter a valid opening balance.')
+      return
+    }
+    const number = accountForm.account_no.replace(/[\s-]/g, '')
+    if (accountForm.account_type === 'BANK' && number && activeAccounts.some(row =>
+      accountId(row) !== editingAccountId &&
+      row.account_type === 'BANK' &&
+      row.currency === accountForm.currency &&
+      row.bank_name?.trim().toLowerCase() === accountForm.bank_name.trim().toLowerCase() &&
+      row.account_no?.replace(/[\s-]/g, '') === number
+    )) {
+      setAccountMessage('This bank account and currency already exist. Check the account list.')
+      return
+    }
     setSavingAccount(true)
     try {
       const url = editingAccountId ? `/api/finance/cash-accounts/${editingAccountId}` : '/api/finance/cash-accounts'
@@ -557,6 +589,7 @@ export default function CashbookPage() {
       if (fromAccount === id) setFromAccount('')
       if (toAccount === id) setToAccount('')
       if (filterAccount === id) setFilterAccount('')
+      if (filters.account === id) setFilters({ ...filters, account: '' })
       resetAccountForm()
       setAccountMessage('Account deleted')
       await refreshAll()
@@ -647,49 +680,23 @@ export default function CashbookPage() {
       }
     }
 
-    const reportRows = [...visibleRows].sort((a, b) => {
-      const byDate = String(a.tx_date || '').localeCompare(String(b.tx_date || ''))
-      if (byDate !== 0) return byDate
-      return String(a.id || '').localeCompare(String(b.id || ''))
-    })
-    const reportCurrencies = (['USD', 'KRW', 'CNY', 'VND'] as Currency[]).filter((currency) => {
-      if (filterCurrency && filterCurrency !== currency) return false
-      return activeAccounts.some((row) => row.currency === currency) || reportRows.some((row) => row.currency === currency)
-    })
-    const accountRowsForReport = activeAccounts.filter((row) => {
-      if (filterAccount && accountId(row) !== filterAccount) return false
-      if (filterCurrency && row.currency !== filterCurrency) return false
-      return true
-    })
-    const currentByCurrency = new Map<Currency, number>()
-    for (const row of accountRowsForReport) {
-      currentByCurrency.set(row.currency, (currentByCurrency.get(row.currency) || 0) + Number(row.current_balance || 0))
-    }
-    const incomeByCurrency = new Map<Currency, number>()
-    const expenseByCurrency = new Map<Currency, number>()
-    for (const row of reportRows) {
-      const amount = Number(row.amount || 0)
-      if (row.in_out === 'IN') incomeByCurrency.set(row.currency, (incomeByCurrency.get(row.currency) || 0) + amount)
-      if (row.in_out === 'OUT') expenseByCurrency.set(row.currency, (expenseByCurrency.get(row.currency) || 0) + amount)
-    }
-    const openingByCurrency = new Map<Currency, number>()
-    for (const currency of reportCurrencies) {
-      openingByCurrency.set(
-        currency,
-        Number(currentByCurrency.get(currency) || 0) -
-          Number(incomeByCurrency.get(currency) || 0) +
-          Number(expenseByCurrency.get(currency) || 0)
-      )
-    }
+    const { balances, daily } = dailyCashbook(scopedAccounts, rows, reportDay)
+    const scope = scopedAccounts.find(row => accountId(row) === filters.account)?.account_code || filters.currency || ''
+    const reportNote = {
+      ko: '기준일 ' + reportDay + ' · 전일잔액과 일계는 전체 거래 기준 · 검색 및 용도는 상세 내역에만 적용',
+      en: 'As of ' + reportDay + ' · Daily totals include all transactions in scope. Search and purpose filter details only.',
+      zh: '账务日期 ' + reportDay + ' · 日结按所选账户全部交易计算，搜索和用途仅筛选明细。',
+    }[excelLang]
+    const reportRows = cashbookRows(daily, scopedAccounts, filters)
 
     const summary = wb.addWorksheet(sheetNames.summary)
     setupSheet(summary, t.cashbookSummary, [14, 18, 14, 18, 18, 18])
-    summary.getRow(4).values = [t.currency, t.balance, '', t.accountCount, t.bankCount, t.cashCount]
-    totalsByCurrency.forEach((item, index) => {
-      const accountRows = activeAccounts.filter((row) => row.currency === item.currency)
+    summary.getRow(4).values = [t.currency, t.current, '', t.accountCount, t.bankCount, t.cashCount]
+    scopedTotals.forEach(item => {
+      const accountRows = item.accounts
       summary.addRow([
         item.currency,
-        Number(item.total || 0),
+        item.total,
         '',
         accountRows.length,
         accountRows.filter((row) => row.account_type === 'BANK').length,
@@ -701,15 +708,11 @@ export default function CashbookPage() {
 
     const cashbookReport = wb.addWorksheet(sheetNames.cashbookReport)
     setupSheet(cashbookReport, t.cashbookReport, [12, 18, 28, 22, 16, 16, 16, 12, 22])
+    cashbookReport.getCell(2, 1).value = [reportNote, scope].filter(Boolean).join(' · ')
     cashbookReport.getRow(4).values = [t.currency, t.previousBalance, t.todayIncome, t.todayExpense, t.cashBalance]
-    reportCurrencies.forEach((currency) => {
-      cashbookReport.addRow([
-        currency,
-        Number(openingByCurrency.get(currency) || 0),
-        Number(incomeByCurrency.get(currency) || 0),
-        Number(expenseByCurrency.get(currency) || 0),
-        Number(currentByCurrency.get(currency) || 0),
-      ])
+    scopedTotals.forEach(({ currency }) => {
+      const { previous, income, expense } = balances.get(currency)!
+      cashbookReport.addRow([currency, previous / 100, income / 100, expense / 100, (previous + income - expense) / 100])
     })
     for (let col = 2; col <= 5; col += 1) cashbookReport.getColumn(col).numFmt = '#,##0.00'
     styleTable(cashbookReport)
@@ -726,32 +729,35 @@ export default function CashbookPage() {
       t.currency,
       t.counterparty,
     ]
-    const runningByCurrency = new Map(openingByCurrency)
-    reportRows.forEach((row) => {
-      const previousBalance = Number(runningByCurrency.get(row.currency) || 0)
-      const income = row.in_out === 'IN' ? Number(row.amount || 0) : 0
-      const expense = row.in_out === 'OUT' ? Number(row.amount || 0) : 0
-      const cashBalance = previousBalance + income - expense
+    const runningByCurrency = new Map<string, number>()
+    const selectedRows = new Set(reportRows)
+    for (const row of daily) {
+      const previous = runningByCurrency.get(row.currency) ?? balances.get(row.currency)!.previous
+      const cents = Math.round(Number(row.amount) * 100)
+      const income = row.in_out === 'IN' ? cents : 0
+      const expense = row.in_out === 'OUT' ? cents : 0
+      const cashBalance = previous + income - expense
       runningByCurrency.set(row.currency, cashBalance)
+      if (!selectedRows.has(row)) continue
       cashbookReport.addRow([
         row.tx_date,
         `${row.account_code} / ${row.account_name}`,
         row.description,
         purposeExcelLabel(row.purpose_code, excelLang),
-        income || '',
-        expense || '',
-        cashBalance,
+        income ? income / 100 : '',
+        expense ? expense / 100 : '',
+        cashBalance / 100,
         row.currency,
         row.counterparty_name || '',
       ])
-    })
+    }
     for (let col = 5; col <= 7; col += 1) cashbookReport.getColumn(col).numFmt = '#,##0.00'
     styleTable(cashbookReport, detailHeaderRow)
 
     const accountsSheet = wb.addWorksheet(sheetNames.accounts)
     setupSheet(accountsSheet, t.cashBankAccounts, [16, 24, 10, 10, 22, 20, 16, 16])
     accountsSheet.getRow(4).values = [t.code, t.name, t.type, t.currency, t.bank, t.accountNo, t.opening, t.current]
-    activeAccounts.forEach((row) => {
+    scopedAccounts.forEach((row) => {
       accountsSheet.addRow([
         row.account_code,
         row.account_name,
@@ -791,7 +797,7 @@ export default function CashbookPage() {
     const bankSheet = wb.addWorksheet(sheetNames.bankDetails)
     setupSheet(bankSheet, t.buyerBankDetails, [16, 24, 22, 22, 20, 22, 36, 36, 30])
     bankSheet.getRow(4).values = [t.code, t.name, t.bank, t.accountNo, t.holderName, t.swift, t.bankAddress, t.beneficiaryAddress, t.note]
-    activeAccounts.forEach((row) => {
+    scopedAccounts.forEach((row) => {
       bankSheet.addRow([
         row.account_code,
         row.account_name,
@@ -809,7 +815,7 @@ export default function CashbookPage() {
     const buffer = await wb.xlsx.writeBuffer()
     downloadBlob(
       new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-      `cashbook_${excelLang}_${reportDate()}.xlsx`
+      `cashbook_${excelLang}_${reportDay}.xlsx`
     )
   }
 
@@ -829,7 +835,7 @@ export default function CashbookPage() {
     autoTable(doc, {
       startY: 26,
       head: [['Currency', 'Balance']],
-      body: totalsByCurrency.map((item) => [item.currency, fmtMoney(item.total)]),
+      body: scopedTotals.map(item => [item.currency, fmtMoney(item.total)]),
       styles: { fontSize: 8, cellPadding: 2 },
       headStyles: { fillColor: [37, 99, 235] },
       margin: { left: 14, right: 14 },
@@ -838,7 +844,7 @@ export default function CashbookPage() {
     autoTable(doc, {
       startY: (doc as any).lastAutoTable.finalY + 8,
       head: [['Code', 'Name', 'Type', 'Currency', 'Bank', 'Account No', 'Current']],
-      body: activeAccounts.map((row) => [
+      body: scopedAccounts.map((row) => [
         row.account_code,
         row.account_name,
         row.account_type,
@@ -938,9 +944,8 @@ export default function CashbookPage() {
   }
 
   async function saveTransferEntry() {
-    const from = Number(amount || 0)
-    const rate = Number(fxRate || 0)
-    const calculatedToAmount = mode === 'FX' && from > 0 && rate > 0 ? from * rate : Number(toAmount || amount || 0)
+    const amounts = transferAmounts(amount, toAmount, fxRate, mode === 'FX')
+    if (!amounts) throw new Error('Enter a positive FX rate or receiving amount.')
 
     const res = await fetch('/api/finance/transfers', {
       method: 'POST',
@@ -949,8 +954,10 @@ export default function CashbookPage() {
         transfer_date: txDate,
         from_account_id: fromAccount,
         to_account_id: toAccount,
-        from_amount: from,
-        to_amount: calculatedToAmount,
+        mode,
+        from_amount: amounts.debit,
+        to_amount: amounts.credit,
+        fx_rate: mode === 'FX' ? positiveAmount(fxRate) : null,
         description,
         memo,
       }),
@@ -966,7 +973,7 @@ export default function CashbookPage() {
       setMessage('Description is required')
       return
     }
-    if (!(Number(amount) > 0)) {
+    if (!positiveAmount(amount)) {
       setMessage('Amount must be greater than 0')
       return
     }
@@ -989,9 +996,8 @@ export default function CashbookPage() {
         setMessage('From and To account must be different')
         return
       }
-      const fxToAmount = mode === 'FX' && Number(amount) > 0 && Number(fxRate) > 0 ? Number(amount) * Number(fxRate) : Number(toAmount || amount)
-      if (!(fxToAmount > 0)) {
-        setMessage('To amount must be greater than 0')
+      if (!transferAmounts(amount, toAmount, fxRate, mode === 'FX')) {
+        setMessage('Enter a positive FX rate or receiving amount.')
         return
       }
       if (mode === 'TRANSFER' && selectedFrom && selectedTo && selectedFrom.currency !== selectedTo.currency) {
@@ -1043,18 +1049,25 @@ export default function CashbookPage() {
             <option value="en">Excel English</option>
             <option value="zh">Excel 中文简体</option>
           </select>
-          <MenuExport><button onClick={exportCashbookExcel} className={compactBtn}>
+          <MenuExport>
+            <label className="flex items-center gap-2 text-xs">
+              Excel report date
+              <input type="date" value={reportDay} onChange={e => setReportDay(e.target.value)} className={inputCls} />
+            </label>
+          </MenuExport>
+          <MenuExport><button onClick={exportCashbookExcel} disabled={!canExport} className={compactBtn}>
             Excel
           </button></MenuExport>
-          <MenuExport><button onClick={exportCashbookPdf} className={compactBtn}>
+          <MenuExport><button onClick={exportCashbookPdf} disabled={loading || !!loadError} className={compactBtn}>
             PDF
           </button></MenuExport>
-          <button onClick={refreshAll} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700">
+          <button onClick={refreshAll} disabled={loading} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700">
             Refresh
           </button>
         </div>
       </div>
 
+      {loadError && <div role="alert" className="text-red-600">{loadError}</div>}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
         {totalsByCurrency.map((item) => (
           <div key={item.currency} className="rounded-lg border border-gray-200 bg-white p-3">
@@ -1068,6 +1081,9 @@ export default function CashbookPage() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold">Account Setup</h2>
+          {missingNumbers > 0 && (
+            <p className="mt-1 text-xs text-amber-700">{missingNumbers} bank accounts have no account number. Check before sharing bank details.</p>
+          )}
             <p className="mt-0.5 text-xs text-gray-500">Occasional setup for account names, account numbers, and buyer-facing bank details.</p>
           </div>
           <div className="flex gap-2">
@@ -1135,7 +1151,7 @@ export default function CashbookPage() {
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-6">
           <div>
-            <label className="mb-1 block text-xs font-medium">Opening Date</label>
+            <label className="mb-1 block text-xs font-medium">Opening Date (start of day)</label>
             <input type="date" className={inputCls} value={accountForm.opening_balance_date} onChange={(e) => setAccountForm({ ...accountForm, opening_balance_date: e.target.value })} />
           </div>
           <div className="md:col-span-3">
@@ -1255,7 +1271,13 @@ export default function CashbookPage() {
             {(['WITHDRAW', 'DEPOSIT', 'TRANSFER', 'FX', 'ADJUST'] as EntryMode[]).map((item) => (
               <button
                 key={item}
-                onClick={() => setMode(item)}
+                onClick={() => {
+                  if (item !== mode) {
+                    setFxRate('')
+                    setToAmount('')
+                  }
+                  setMode(item)
+                }}
                 className={`rounded px-2 py-1 ${mode === item ? 'bg-white font-semibold text-blue-700 shadow-sm' : 'text-gray-600 hover:bg-white/70'}`}
               >
                 {item === 'DEPOSIT' ? 'Deposit' : item === 'WITHDRAW' ? 'Withdraw' : item === 'ADJUST' ? 'Adjust' : item}
@@ -1299,7 +1321,7 @@ export default function CashbookPage() {
             <>
               <div>
                 <label className="mb-1 block text-xs font-medium">From Account</label>
-                <select className={inputCls} value={fromAccount} onChange={(e) => setFromAccount(e.target.value)}>
+                <select className={inputCls} value={fromAccount} onChange={(e) => { setFromAccount(e.target.value); setFxRate(''); setToAmount('') }}>
                   <option value="">Select From</option>
                   {activeAccounts.map((item) => (
                     <option key={accountId(item)} value={accountId(item)}>
@@ -1310,7 +1332,7 @@ export default function CashbookPage() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium">To Account</label>
-                <select className={inputCls} value={toAccount} onChange={(e) => setToAccount(e.target.value)}>
+                <select className={inputCls} value={toAccount} onChange={(e) => { setToAccount(e.target.value); setFxRate(''); setToAmount('') }}>
                   <option value="">Select To</option>
                   {activeAccounts.map((item) => (
                     <option key={accountId(item)} value={accountId(item)}>
@@ -1334,11 +1356,8 @@ export default function CashbookPage() {
               className={inputCls}
               value={amount}
               onChange={(e) => {
-                const nextAmount = e.target.value
-                setAmount(nextAmount)
-                if (mode === 'FX' && Number(nextAmount) > 0 && Number(fxRate) > 0) {
-                  setToAmount(String(Number(nextAmount) * Number(fxRate)))
-                }
+                setAmount(e.target.value)
+                if (!fxRate) setToAmount('')
               }}
               placeholder="0"
             />
@@ -1357,12 +1376,12 @@ export default function CashbookPage() {
             </div>
           ) : (
             <div>
-              <label className="mb-1 block text-xs font-medium">{mode === 'FX' ? 'To Amount' : 'To Amount'}</label>
+              <label className="mb-1 block text-xs font-medium">To Amount</label>
               <input
                 className={inputCls}
-                value={toAmount}
-                onChange={(e) => setToAmount(e.target.value)}
-                placeholder={mode === 'FX' ? '0' : 'same as amount'}
+                value={mode === 'FX' && fxRate ? transferAmounts(amount, '', fxRate, true)?.credit ?? '' : toAmount}
+                onChange={(e) => { setToAmount(e.target.value); setFxRate('') }}
+                placeholder={mode === 'FX' ? 'Enter amount or FX rate' : 'same as amount'}
                 disabled={mode !== 'FX'}
               />
             </div>
@@ -1378,11 +1397,8 @@ export default function CashbookPage() {
                 className={inputCls}
                 value={fxRate}
                 onChange={(e) => {
-                  const nextRate = e.target.value
-                  setFxRate(nextRate)
-                  if (Number(amount) > 0 && Number(nextRate) > 0) {
-                    setToAmount(String(Number(amount) * Number(nextRate)))
-                  }
+                  setFxRate(e.target.value)
+                  setToAmount('')
                 }}
                 placeholder="0.000000"
               />
@@ -1412,13 +1428,13 @@ export default function CashbookPage() {
             {mode === 'DEPOSIT' && 'Use for money received into one cash or bank account.'}
             {mode === 'WITHDRAW' && 'Use for expenses or cash leaving one cash or bank account.'}
             {mode === 'TRANSFER' && 'Use for movement between accounts with the same currency.'}
-            {mode === 'FX' && 'Use for currency exchange between different currency accounts.'}
+            {mode === 'FX' && 'Enter the FX rate (to currency per 1 from currency) or the receiving amount. The last edited field takes priority.'}
             {mode === 'ADJUST' && 'Use for opening corrections or manual balance adjustments.'}
           </div>
           <button onClick={resetForm} className={compactBtn}>
             Reset
           </button>
-          <button onClick={onSave} disabled={saving} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700 disabled:opacity-50">
+          <button onClick={onSave} disabled={saving || loading || !!loadError} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700 disabled:opacity-50">
             {saving ? 'Saving...' : 'Save'}
           </button>
         </div>
@@ -1457,12 +1473,23 @@ export default function CashbookPage() {
           </div>
         </div>
         <div className="flex gap-2">
-          <button className={compactBtn} onClick={() => { setFilterAccount(''); setFilterCurrency(''); setFilterPurpose(''); setFilterQ('') }}>
+          <button className={compactBtn} onClick={resetFilters}>
             Reset
           </button>
-          <button className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700" onClick={loadLedger}>
+          <button className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700" onClick={() => {
+            setFilters({ account: filterAccount, currency: filterCurrency, purpose: filterPurpose, query: filterQ })
+            setPage(0)
+          }}>
             Apply
           </button>
+          <span className="ml-auto self-center text-xs">{visibleRows.length.toLocaleString()} transactions</span>
+          {visibleRows.length > pageSize && (
+            <div className="flex items-center gap-2 text-xs">
+              <button className={compactBtn} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+              {page + 1} / {Math.ceil(visibleRows.length / pageSize)}
+              <button className={compactBtn} disabled={(page + 1) * pageSize >= visibleRows.length} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto rounded-lg border border-gray-200">
@@ -1482,11 +1509,13 @@ export default function CashbookPage() {
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loadError ? (
+                <tr><td className="p-4 text-center text-red-600" colSpan={10}>Refresh to retry.</td></tr>
+              ) : loading ? (
                 <tr><td className="px-2.5 py-4 text-center text-gray-500" colSpan={10}>Loading...</td></tr>
               ) : visibleRows.length === 0 ? (
                 <tr><td className="px-2.5 py-4 text-center text-gray-500" colSpan={10}>No data</td></tr>
-              ) : visibleRows.map((row) => (
+              ) : visibleRows.slice(page * pageSize, (page + 1) * pageSize).map((row) => (
                 <tr key={row.id} className="border-b">
                   <td className="px-2.5 py-2">{row.tx_date}</td>
                   <td className="px-2.5 py-2">{row.account_code}<div className="text-[11px] text-gray-500">{row.account_name}</div></td>

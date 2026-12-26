@@ -48,7 +48,7 @@ export default function CashLedgerPage() {
 
   const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10))
   const [inOut, setInOut] = useState<'IN' | 'OUT'>('IN')
-  const [formCategory, setFormCategory] = useState<'MANUAL' | 'RECEIPT' | 'EXPENSE' | 'TRANSFER' | 'FX'>('MANUAL')
+  const [formCategory, setFormCategory] = useState<'MANUAL' | 'RECEIPT' | 'EXPENSE'>('MANUAL')
   const [description, setDescription] = useState('')
   const [counterpartyName, setCounterpartyName] = useState('')
   const [amount, setAmount] = useState('0')
@@ -172,7 +172,10 @@ export default function CashLedgerPage() {
         </div>
 
         <div className="space-y-3 rounded-lg border bg-white p-4 shadow-sm">
-          <div className="text-lg font-semibold">Manual Entry</div>
+          <div className="flex items-center justify-between">
+            <div className="text-lg font-semibold">Manual Entry</div>
+            <a className="text-xs text-blue-700 underline" href="/finance/cashbook">Transfer / FX in Cashbook</a>
+          </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
             <select className={inputCls} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
               <option value="">Select Account</option>
@@ -186,12 +189,10 @@ export default function CashLedgerPage() {
               <option value="IN">IN</option>
               <option value="OUT">OUT</option>
             </select>
-            <select className={inputCls} value={formCategory} onChange={(e) => setFormCategory(e.target.value as 'MANUAL' | 'RECEIPT' | 'EXPENSE' | 'TRANSFER' | 'FX')}>
+            <select className={inputCls} value={formCategory} onChange={(e) => setFormCategory(e.target.value as 'MANUAL' | 'RECEIPT' | 'EXPENSE')}>
               <option value="MANUAL">MANUAL</option>
               <option value="RECEIPT">RECEIPT</option>
               <option value="EXPENSE">EXPENSE</option>
-              <option value="TRANSFER">TRANSFER</option>
-              <option value="FX">FX</option>
             </select>
             <input className={`${inputCls} md:col-span-2`} placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
             <input className={inputCls} placeholder="Counterparty" value={counterpartyName} onChange={(e) => setCounterpartyName(e.target.value)} />

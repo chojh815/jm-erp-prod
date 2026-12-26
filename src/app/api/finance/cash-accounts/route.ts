@@ -63,13 +63,13 @@ export async function GET(req: NextRequest) {
     if (ids.length > 0) {
       let detailResult: any = await supabaseAdmin
         .from('cash_accounts')
-        .select('id, account_no, account_holder_name, swift_code, bank_address, beneficiary_address, bank_detail_note')
+        .select('id, opening_balance, opening_balance_date, account_no, account_holder_name, swift_code, bank_address, beneficiary_address, bank_detail_note')
         .in('id', ids)
 
       if (detailResult.error && hasMissingBankDetailColumn(detailResult.error)) {
         detailResult = await supabaseAdmin
           .from('cash_accounts')
-          .select('id, account_no')
+          .select('id, opening_balance, opening_balance_date, account_no')
           .in('id', ids)
       }
 

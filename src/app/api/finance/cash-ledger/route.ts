@@ -106,12 +106,18 @@ export async function GET(req: NextRequest) {
     const dateTo = (searchParams.get('date_to') || '').trim()
     const limit = Math.min(Math.max(Number(searchParams.get('limit') || '300'), 1), 2000)
 
+    const offset = Number(searchParams.get('offset') || 0)
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit)) {
+      return NextResponse.json({ ok: false, error: 'Invalid ledger page' }, { status: 400 })
+    }
+
     let query = supabaseAdmin
       .from('v_cash_ledger')
       .select('*')
       .order('tx_date', { ascending: false })
       .order('created_at', { ascending: false })
-      .limit(limit)
+      .order('id', { ascending: false })
+      .range(offset, offset + limit - 1)
 
     if (accountId) query = query.eq('account_id', accountId)
     if (currency) query = query.eq('currency', currency)
@@ -179,6 +185,9 @@ export async function POST(req: NextRequest) {
     }
     if (!body.description?.trim()) {
       return NextResponse.json({ ok: false, error: 'description is required' }, { status: 400 })
+    }
+    if (body.category === 'FX' || body.category === 'TRANSFER') {
+      return NextResponse.json({ ok: false, error: 'Use the transfer form for paired transactions.' }, { status: 400 })
     }
     if (toNumber(body.amount, -1) < 0) {
       return NextResponse.json({ ok: false, error: 'amount must be >= 0' }, { status: 400 })

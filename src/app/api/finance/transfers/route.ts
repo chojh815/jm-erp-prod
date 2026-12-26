@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { positiveAmount, transferAmounts } from '@/lib/cashbook'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
@@ -102,12 +103,34 @@ export async function POST(req: NextRequest) {
       created_by_email,
     } = body || {}
 
+    const invalid = (error: string) => NextResponse.json({ ok: false, error }, { status: 400 })
+    if (!from_account_id || !to_account_id || from_account_id === to_account_id) {
+      return invalid('Select two different accounts.')
+    }
+    const { data: accounts, error: accountError } = await supabaseAdmin
+      .from('cash_accounts')
+      .select('id, currency')
+      .in('id', [from_account_id, to_account_id])
+      .eq('is_deleted', false)
+      .eq('is_active', true)
+    if (accountError) throw accountError
+    const source = accounts?.find(row => row.id === from_account_id)
+    const target = accounts?.find(row => row.id === to_account_id)
+    if (!source || !target) return invalid('Select two active accounts.')
+    const fx = source.currency !== target.currency
+    if (body.mode && body.mode !== (fx ? 'FX' : 'TRANSFER')) return invalid('Check the account currencies.')
+    const amounts = transferAmounts(from_amount, to_amount, body.fx_rate, fx)
+    if (!amounts) return invalid('Enter a positive amount and, for FX, a positive exchange rate or receiving amount.')
+    if (!fx && positiveAmount(to_amount) !== amounts.credit) {
+      return invalid('Same-currency transfers require equal amounts.')
+    }
+
     const { data, error } = await supabaseAdmin.rpc('create_cash_transfer', {
       p_transfer_date: transfer_date,
       p_from_account_id: from_account_id,
       p_to_account_id: to_account_id,
-      p_from_amount: from_amount,
-      p_to_amount: to_amount,
+      p_from_amount: amounts.debit,
+      p_to_amount: amounts.credit,
       p_description: description ?? null,
       p_memo: memo ?? null,
       p_created_by: created_by ?? null,
